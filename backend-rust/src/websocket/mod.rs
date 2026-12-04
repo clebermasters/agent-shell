@@ -27,13 +27,26 @@ use axum::{
 };
 use futures::{sink::SinkExt, stream::StreamExt};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use crate::{types::*, AppState};
 
 const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+// Finish the current snapshot so its tail cannot starve during frequent updates.
+// watch retains only the newest pending snapshot while the socket drains it.
+fn activity_frames(
+    receiver: watch::Receiver<Arc<[String]>>,
+) -> impl futures::Stream<Item = String> {
+    futures::stream::unfold(receiver, |mut receiver| async move {
+        receiver.changed().await.ok()?;
+        let batch = receiver.borrow_and_update().clone();
+        Some((batch, receiver))
+    })
+    .flat_map(|batch| futures::stream::iter((0..batch.len()).map(move |i| batch[i].clone())))
+}
 
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -54,7 +67,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     let (tx, mut rx) = mpsc::channel::<BroadcastMessage>(32);
 
     // Register client with the manager
-    let disconnect = state
+    let (disconnect, activities) = state
         .client_manager
         .add_client(client_id.clone(), tx.clone())
         .await;
@@ -86,17 +99,23 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     let sender_client_id = client_id.clone();
     let sender_disconnect = disconnect.clone();
     let sender_task = tokio::spawn(async move {
+        let activities = activity_frames(activities);
+        tokio::pin!(activities);
         loop {
-            let msg = tokio::select! {
+            let (message, throttle) = tokio::select! {
                 _ = sender_disconnect.cancelled() => break,
-                msg = rx.recv() => match msg { Some(msg) => msg, None => break },
-            };
-            let (message, throttle) = match msg {
-                BroadcastMessage::Text(json) => {
-                    let throttle = json.contains("\"type\":\"output\"") && json.len() > 1000;
-                    (Message::Text(json.to_string()), throttle)
-                }
-                BroadcastMessage::Binary(data) => (Message::Binary(data.to_vec()), false),
+                msg = rx.recv() => match msg {
+                    Some(BroadcastMessage::Text(json)) => {
+                        let throttle = json.contains("\"type\":\"output\"") && json.len() > 1000;
+                        (Message::Text(json.to_string()), throttle)
+                    }
+                    Some(BroadcastMessage::Binary(data)) => (Message::Binary(data.to_vec()), false),
+                    None => break,
+                },
+                frame = activities.next() => match frame {
+                    Some(json) => (Message::Text(json), false),
+                    None => break,
+                },
             };
             let result = tokio::select! {
                 _ = sender_disconnect.cancelled() => break,

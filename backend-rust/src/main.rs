@@ -178,10 +178,10 @@ async fn run_backend(args: Args) -> Result<()> {
     };
 
     // Initialize CRON manager
-    let activity_broadcast = app_state.broadcast_tx.clone();
+    let activity_clients = app_state.client_manager.clone();
     let activity_shutdown = app_state.shutdown_token.clone();
     tokio::spawn(crate::chat_activity::start_direct_broadcast(
-        activity_broadcast,
+        activity_clients,
         activity_shutdown,
     ));
     if let Err(e) = crate::cron::CRON_MANAGER.initialize().await {

@@ -1,5 +1,5 @@
 use std::{collections::HashMap, sync::Arc};
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{mpsc, watch, RwLock};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
@@ -13,6 +13,7 @@ pub struct ClientManager {
 
 #[derive(Clone)]
 struct ClientConnection {
+    activities: watch::Sender<Arc<[String]>>,
     tx: mpsc::Sender<BroadcastMessage>,
     disconnect: CancellationToken,
 }
@@ -28,14 +29,20 @@ impl ClientManager {
         &self,
         client_id: ClientId,
         tx: mpsc::Sender<BroadcastMessage>,
-    ) -> CancellationToken {
+    ) -> (CancellationToken, watch::Receiver<Arc<[String]>>) {
         let disconnect = CancellationToken::new();
+        let (activities, receiver) = watch::channel(Arc::default());
         let mut clients = self.clients.write().await;
-        if let Some(previous) = clients.insert(client_id, ClientConnection { tx, disconnect: disconnect.clone() }) {
+        let client = ClientConnection {
+            tx,
+            activities,
+            disconnect: disconnect.clone(),
+        };
+        if let Some(previous) = clients.insert(client_id, client) {
             previous.disconnect.cancel();
         }
         info!("Client added. Total clients: {}", clients.len());
-        disconnect
+        (disconnect, receiver)
     }
 
     pub async fn remove_client(&self, client_id: &str) {
@@ -49,6 +56,24 @@ impl ClientManager {
     pub async fn client_count(&self) -> usize {
         let clients = self.clients.read().await;
         clients.len()
+    }
+
+    /// An unread snapshot can be replaced because each update covers every session.
+    /// Reliable chat events and acknowledgements keep their own FIFO.
+    pub async fn publish_activities(&self, target: Option<&str>) -> serde_json::Result<()> {
+        // A reconnect request can race the heartbeat. Publish in capture order.
+        let clients = self.clients.write().await;
+        if let Some(id) = target {
+            if let Some(client) = clients.get(id) {
+                client.activities.send_replace(crate::chat_activity::direct_snapshots()?);
+            }
+        } else if !clients.is_empty() {
+            let snapshot = crate::chat_activity::direct_snapshots()?;
+            for client in clients.values() {
+                client.activities.send_replace(snapshot.clone());
+            }
+        }
+        Ok(())
     }
 
     pub async fn broadcast(&self, message: ServerMessage) {
@@ -131,7 +156,7 @@ mod tests {
     async fn test_remove_client() {
         let mgr = ClientManager::new();
         let (tx, _rx) = mpsc::channel(256);
-        let disconnect = mgr.add_client("client1".to_string(), tx).await;
+        let (disconnect, _) = mgr.add_client("client1".to_string(), tx).await;
         mgr.remove_client("client1").await;
         assert_eq!(mgr.client_count().await, 0);
         assert!(disconnect.is_cancelled());
@@ -183,7 +208,7 @@ mod tests {
     async fn test_broadcast_dead_client_does_not_panic() {
         let mgr = ClientManager::new();
         let (tx, rx) = mpsc::channel(256);
-        let disconnect = mgr.add_client("c1".to_string(), tx).await;
+        let (disconnect, _) = mgr.add_client("c1".to_string(), tx).await;
         drop(rx); // Drop the receiver — sending to a dead client
                   // Should not panic
         mgr.broadcast(ServerMessage::Pong).await;
@@ -197,8 +222,8 @@ mod tests {
         let (slow_tx, _slow_rx) = mpsc::channel(1);
         assert!(slow_tx.try_send(BroadcastMessage::Binary(bytes::Bytes::from_static(b"occupied"))).is_ok());
         let (healthy_tx, mut healthy_rx) = mpsc::channel(4);
-        let slow_disconnect = mgr.add_client("slow".into(), slow_tx).await;
-        let healthy_disconnect = mgr.add_client("healthy".into(), healthy_tx).await;
+        let (slow_disconnect, _) = mgr.add_client("slow".into(), slow_tx).await;
+        let (healthy_disconnect, _) = mgr.add_client("healthy".into(), healthy_tx).await;
         tokio::time::timeout(
             std::time::Duration::from_millis(100),
             mgr.broadcast(ServerMessage::Error { message: "first".into() }),
@@ -220,8 +245,8 @@ mod tests {
         let (slow_tx, _slow_rx) = mpsc::channel(1);
         assert!(slow_tx.try_send(BroadcastMessage::Binary(bytes::Bytes::from_static(b"occupied"))).is_ok());
         let (healthy_tx, mut healthy_rx) = mpsc::channel(4);
-        let slow_disconnect = mgr.add_client("slow".into(), slow_tx).await;
-        let healthy_disconnect = mgr.add_client("healthy".into(), healthy_tx).await;
+        let (slow_disconnect, _) = mgr.add_client("slow".into(), slow_tx).await;
+        let (healthy_disconnect, _) = mgr.add_client("healthy".into(), healthy_tx).await;
         tokio::time::timeout(
             std::time::Duration::from_millis(100),
             mgr.broadcast_binary(bytes::Bytes::from_static(b"first")),
@@ -234,12 +259,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn activity_bursts_leave_room_for_reliable_messages_and_refresh_only_the_requester() {
+        use futures::{FutureExt, StreamExt};
+        let manager = ClientManager::new();
+        let (tx, mut reliable) = mpsc::channel(32);
+        let (disconnect, activity) = manager.add_client("phone".into(), tx).await;
+        let (other_tx, _other_reliable) = mpsc::channel(32);
+        let (_, other_activity) = manager.add_client("other".into(), other_tx).await;
+
+        let prefix = format!("codex:{}", uuid::Uuid::new_v4());
+        for index in 0..45 {
+            crate::chat_activity::direct_state(&format!("{prefix}-{index}"));
+        }
+        manager.publish_activities(Some("phone")).await.unwrap();
+        assert!(!other_activity.has_changed().unwrap());
+
+        let frames = super::super::activity_frames(activity);
+        tokio::pin!(frames);
+        let first = frames.next().await.unwrap();
+        // Leave the first batch partially consumed while more heartbeats arrive.
+        for _ in 0..4 {
+            manager.publish_activities(None).await.unwrap();
+        }
+        manager.broadcast(ServerMessage::Pong).await;
+        let BroadcastMessage::Text(pong) = reliable.try_recv().unwrap() else { panic!("expected pong") };
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&pong).unwrap()["type"], "pong");
+        assert!(!disconnect.is_cancelled());
+        assert!(other_activity.has_changed().unwrap());
+
+        let mut messages = vec![first];
+        while let Some(Some(frame)) = frames.next().now_or_never() {
+            messages.push(frame);
+        }
+        let session_prefix = format!("acp_{prefix}-");
+        let mut counts = HashMap::new();
+        for frame in messages {
+            let msg: serde_json::Value = serde_json::from_str(&frame).unwrap();
+            assert_eq!(msg["type"], "chat-activity");
+            let session = msg["sessionName"].as_str().unwrap();
+            if session.starts_with(&session_prefix) {
+                *counts.entry(session.to_owned()).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(counts.len(), 45);
+        assert!(counts.values().all(|count| *count == 2), "drain the current and newest batches");
+    }
+
+    #[tokio::test]
     async fn replacing_registration_disconnects_only_the_previous_socket() {
         let mgr = ClientManager::new();
         let (old_tx, _old_rx) = mpsc::channel(1);
-        let old_disconnect = mgr.add_client("same-id".into(), old_tx).await;
+        let (old_disconnect, _) = mgr.add_client("same-id".into(), old_tx).await;
         let (new_tx, mut new_rx) = mpsc::channel(1);
-        let new_disconnect = mgr.add_client("same-id".into(), new_tx).await;
+        let (new_disconnect, _) = mgr.add_client("same-id".into(), new_tx).await;
         assert!(old_disconnect.is_cancelled());
         assert!(!new_disconnect.is_cancelled());
         mgr.broadcast(ServerMessage::Pong).await;

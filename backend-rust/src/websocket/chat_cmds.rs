@@ -412,9 +412,10 @@ pub(crate) async fn handle(
     }
     match msg {
         WebSocketMessage::GetAgentActivities => {
-            for snapshot in crate::chat_activity::direct_snapshots() {
-                send_message(&state.message_tx, snapshot).await?;
-            }
+            state
+                .client_manager
+                .publish_activities(Some(&state.client_id))
+                .await?;
         }
         WebSocketMessage::WatchChatLog {
             session_name,

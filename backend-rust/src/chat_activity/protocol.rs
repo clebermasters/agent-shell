@@ -3,7 +3,7 @@ use crate::types::ServerMessage;
 use crate::websocket::BroadcastMessage;
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 use tokio::{
     sync::{mpsc, watch},
@@ -104,19 +104,19 @@ pub(crate) fn report_direct_completion(id: &str, reason: &str, detail: &str) {
     changed().notify_one();
 }
 
-pub(crate) fn direct_snapshots() -> Vec<ServerMessage> {
+pub(crate) fn direct_snapshots() -> serde_json::Result<Arc<[String]>> {
     let entries = sessions().lock().unwrap_or_else(|e| e.into_inner());
     entries
         .iter()
         .map(|(id, sender)| {
             let mut state = sender.borrow().clone();
             state.observed_at = chrono::Utc::now().timestamp_millis();
-            ServerMessage::ChatActivity {
+            serde_json::to_string(&ServerMessage::ChatActivity {
                 session_name: format!("acp_{id}"),
                 window_index: 0,
                 pane_id: None,
                 state,
-            }
+            })
         })
         .collect()
 }
@@ -126,20 +126,19 @@ pub(crate) fn direct_state(id: &str) -> ActivityState {
 }
 
 pub(crate) async fn start_direct_broadcast(
-    tx: mpsc::Sender<ServerMessage>,
+    clients: Arc<crate::websocket::ClientManager>,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => return,
             _ = changed().notified() => {},
             _ = heartbeat.tick() => {},
         }
-        for snapshot in direct_snapshots() {
-            if tx.send(snapshot).await.is_err() {
-                return;
-            }
+        if let Err(error) = clients.publish_activities(None).await {
+            tracing::error!(%error, "Could not publish agent activities");
         }
     }
 }

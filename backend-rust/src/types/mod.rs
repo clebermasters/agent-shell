@@ -421,6 +421,18 @@ pub enum WebSocketMessage {
         revision:String, offset:usize, limit:usize,
         #[serde(default,rename="baseRevision")] base_revision:Option<String>,
     },
+    GetAgentInput { scope: String },
+    SubmitAgentInput {
+        scope: String,
+        #[serde(rename="requestId")] request_id: String,
+        #[serde(rename="submissionId")] submission_id: String,
+        answers: crate::agent_input::Answers,
+    },
+    GetAgentInputResult {
+        scope: String,
+        #[serde(rename="requestId")] request_id: String,
+        #[serde(rename="submissionId")] submission_id: String,
+    },
     GetAgentActivities,
     WatchChatLog {
         #[serde(rename = "sessionName")]

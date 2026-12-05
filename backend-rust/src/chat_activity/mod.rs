@@ -2,6 +2,7 @@
 mod lifecycle;
 mod protocol;
 mod terminal;
+pub(crate) use terminal::codex_question_form;
 pub(crate) use protocol::direct_state;
 pub(crate) use protocol::{direct_snapshots, report_direct_completion, start_direct_broadcast};
 pub(crate) use protocol::{invalidate_provider, report_direct, start_direct_watch};

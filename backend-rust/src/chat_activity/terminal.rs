@@ -59,6 +59,21 @@ pub(super) fn activity_fingerprint(text: &str) -> u64 {
     hasher.finish()
 }
 
+pub(crate) fn codex_question_form(screen: &str) -> Option<&str> {
+    let (body, footer) = screen.trim_end().rsplit_once('\n')?;
+    let footer = footer.trim().to_ascii_lowercase();
+    if !footer.contains("enter to submit answer") || !footer.contains("esc to interrupt") {
+        return None;
+    }
+    let start = body.rmatch_indices("Question ").find_map(|(index, _)| {
+        let line = body[index..].lines().next()?;
+        let (count, _) = line.strip_prefix("Question ")?.split_once(" (")?;
+        let (current, total) = count.split_once('/')?;
+        (current.parse::<usize>().is_ok() && total.parse::<usize>().is_ok() && line.ends_with("unanswered)")).then_some(index)
+    })?;
+    Some(&body[start..])
+}
+
 // Restrict recognition to the active footer; transcript text is not a runtime status.
 pub(super) fn classify(text: &str, command: &str) -> Signal {
     // Antigravity may pad the screen with blank lines below its inline UI.
@@ -71,6 +86,16 @@ pub(super) fn classify(text: &str, command: &str) -> Signal {
                 "Agent encountered a connection or task error",
             );
         }
+    }
+    let footer = text.trim_end().lines().next_back().unwrap_or_default().trim().to_ascii_lowercase();
+    let clarification = match command {
+        "claude" => footer.contains("enter to select") && footer.contains("to navigate") && footer.contains("esc to cancel")
+            && (text.contains("Type something") || text.contains("Review your answers")),
+        "codex" | "node" => codex_question_form(text).is_some(),
+        _ => false,
+    };
+    if clarification {
+        return signal(ActivityStatus::Waiting, "Question open in terminal");
     }
     let question = lines.iter().any(|line| {
         let lower = line.to_ascii_lowercase();
@@ -163,6 +188,17 @@ fn elapsed_ms(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_live_question_footer_marks_a_terminal_question() {
+        let codex = "Question 1/1 (1 unanswered)\nWhich layout?\n1. Split\nEnter to submit answer · Esc to interrupt";
+        assert_eq!(classify(codex, "codex").detail, "Question open in terminal");
+        assert!(codex_question_form(&format!("{codex}\n› new prompt")).is_none());
+        assert!(codex_question_form("Which layout?\n1. Split\nEnter to submit answer · Esc to interrupt").is_none());
+        let claude = "Which layout?\n1. Split\n2. Type something.\nEnter to select · Tab to navigate · Esc to cancel";
+        assert_eq!(classify(claude, "claude").detail, "Question open in terminal");
+        assert_ne!(classify(&format!("{claude}\nReady"), "claude").detail, "Question open in terminal");
+        assert_ne!(classify("Allow this command?\n1. Allow once\nEnter to select · Tab to navigate · Esc to cancel", "claude").detail, "Question open in terminal");
+    }
     #[test]
     fn idle_agy_uses_its_visible_prompt_and_footer() {
         let screen = format!("───\n>\n───\n? for shortcuts    auto · Gemini · medium{}", "\n".repeat(30));

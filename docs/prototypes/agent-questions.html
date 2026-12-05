@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentShell · Questions in chat</title>
+<style>
+  :root { color-scheme: dark; --bg: #101415; --panel: #191e20; --line: #374144; --text: #eef2ef; --muted: #b1bbb7; --accent: #f4c675; --ink: #302410; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 "Roboto", system-ui, sans-serif; }
+  main { max-width: 36rem; margin: auto; padding: clamp(.7rem, 3vw, 1.5rem); }
+  h1 { font-size: 1.18rem; margin: 0; } h2 { font-size: 1.48rem; line-height: 1.25; margin: .35rem 0 .5rem; }
+  h2:focus { outline: none; }
+  button, select, input { font: inherit; } button, select { min-height: 48px; cursor: pointer; }
+  button { color: var(--text); background: transparent; border: 1px solid var(--line); border-radius: .7rem; padding: .45rem .9rem; }
+  button:disabled { opacity: .48; cursor: default; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  header, .toolbar, footer, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; justify-content: space-between; }
+  header { border-bottom: 1px solid var(--line); padding: .3rem 0 .8rem; }
+  select { max-width: 100%; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: .6rem; padding: 0 .6rem; }
+  .bubble { width: fit-content; max-width: 86%; margin: 1.5rem 0 1.6rem auto; padding: .65rem 1rem; background: #23332f; border-radius: .85rem .85rem .15rem .85rem; }
+  .toolbar { border-left: 3px solid var(--accent); padding: .45rem .7rem; margin-bottom: 1rem; color: var(--accent); background: #24231e; }
+  .toolbar button { border-color: #635840; color: inherit; }
+  .toolbar.working { border-color: #97c9b2; background: #1c2822; color: #afdbc6; }
+  section { border: 1px solid var(--line); border-radius: 1rem; padding: clamp(.8rem, 3.5vw, 1.3rem); background: var(--panel); }
+  .eyebrow, small, .muted, footer { color: var(--muted); } small { display: block; }
+  .options { display: grid; gap: .5rem; padding: 0; border: 0; margin: 1rem 0; min-width: 0; }
+  .option { border: 1px solid var(--line); border-radius: .65rem; padding: .55rem .7rem; display: flex; align-items: center; gap: .7rem; cursor: pointer; min-height: 48px; }
+  .option:has(:checked) { border-color: var(--accent); background: #302c23; } input { accent-color: var(--accent); }
+  input[type=text] { width: 100%; border: 1px solid var(--line); background: var(--bg); color: var(--text); border-radius: .5rem; padding: .7rem; }
+  .primary { color: var(--ink); background: var(--accent); border: 0; font-weight: 650; margin-left: auto; }
+  :root[data-theme="light"] { color-scheme: light; --bg: #f8faf7; --panel: #fff; --line: #c6cfc9; --text: #18231e; --muted: #4d5952; --accent: #79500a; --ink: #fff; }
+  :root { --bubble: #23332f; --waiting: #24231e; --picked: #302c23; }
+  :root[data-theme="light"] { --bubble: #dcece2; --waiting: #fff2d8; --picked: #fff6e4; }
+  .bubble { background: var(--bubble); } .toolbar { background: var(--waiting); } .option:has(:checked) { background: var(--picked); }
+  .summary { margin: .7rem 0; } .summary div { padding: .4rem 0; border-bottom: 1px solid var(--line); } .summary dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  footer { margin-top: 1.5rem; font-size: .88rem; }
+  [hidden] { display: none !important; }
+</style>
+<main>
+  <header><h1>Chat preview</h1><select id="provider" aria-label="Demo agent"><option>Claude Code</option><option>Codex</option></select></header>
+  <p class="bubble">Help me set up my workspace.</p>
+  <div id="activity" class="toolbar"><strong id="status" role="status"></strong><button id="toggle" type="button"></button></div>
+  <section id="card" aria-labelledby="heading">
+    <span class="eyebrow" id="progress"></span>
+    <h2 id="heading" tabindex="-1"></h2>
+    <small id="hint"></small>
+    <fieldset class="options" id="options" aria-labelledby="heading" aria-describedby="hint"></fieldset>
+    <dl class="summary" id="review"></dl>
+    <div class="actions"><button id="back" type="button">Back</button><button class="primary" id="next" type="button"></button></div>
+  </section>
+  <footer><span>Interactive design preview</span><button id="restart" type="button">Restart demo</button></footer>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+  let hostTheme;
+  function syncTheme() {
+    document.documentElement.dataset.theme = hostTheme || (systemTheme.matches ? 'dark' : 'light');
+  }
+  systemTheme.addEventListener('change', syncTheme);
+  window.addEventListener('message', event => {
+    if (event.source === parent && event.data?.type === 'widget-context' && ['light', 'dark'].includes(event.data.theme)) {
+      hostTheme = event.data.theme;
+      syncTheme();
+    }
+  });
+  syncTheme();
+  const provider = $('provider');
+  const first = {title: 'How should the screen be split?', options: [['Side by side', 'Place panes next to each other.'], ['Stacked', 'Place one pane above the other.']]};
+  const panes = [['Terminal', 'Work in the shell.'], ['Web browser', 'View the running app.']];
+  const followUp = {title: 'Which pane should open first?', options: [['Chat', 'Start with the conversation.'], ['Terminal', 'Start in the shell.']]};
+  let groups, group, page, closed, done, drafts;
+  function reset() {
+    const multi = provider.value === 'Claude Code';
+    groups = [[first, {title: multi ? 'Which panes should be available?' : 'Which pane should sit beside chat?', multi, options: panes}], [followUp]];
+    group = 0; page = 0; closed = false; done = false;
+    drafts = groups.map(batch => batch.map(() => ({selected: [], other: ''})));
+    render();
+  }
+  function values(draft) {
+    return draft.selected.map(key => key === 'Other' ? draft.other.trim() : key);
+  }
+  function usable(draft) {
+    return draft.selected.length > 0 && values(draft).every(value => value.length > 0);
+  }
+  function summary(questions, answers) {
+    questions.forEach((question, i) => {
+      const row = document.createElement('div');
+      const prompt = document.createElement('dt');
+      prompt.textContent = question.title;
+      const value = document.createElement('dd');
+      value.textContent = values(answers[i]).join(', ');
+      row.append(prompt, value);
+      $('review').append(row);
+    });
+  }
+  function choices(q, draft) {
+    const text = document.createElement('input');
+    text.type = 'text'; text.placeholder = 'Your answer'; text.setAttribute('aria-label', 'Your answer'); text.value = draft.other;
+    text.hidden = !draft.selected.includes('Other');
+    text.oninput = () => { draft.other = text.value; $('next').disabled = !usable(draft); };
+    for (const [name, detail] of [...q.options, ['Other', 'Write your own answer.']]) {
+      const label = document.createElement('label'); label.className = 'option';
+      const pick = document.createElement('input'); pick.type = q.multi ? 'checkbox' : 'radio'; pick.name = 'choice'; pick.checked = draft.selected.includes(name);
+      const block = document.createElement('span');
+      block.textContent = name;
+      const description = document.createElement('small'); description.textContent = detail;
+      block.append(description); label.append(pick, block);
+      pick.onchange = () => {
+        if (!q.multi) draft.selected = [name];
+        else draft.selected = pick.checked ? [...draft.selected, name] : draft.selected.filter(item => item !== name);
+        text.hidden = !draft.selected.includes('Other');
+        $('next').disabled = !usable(draft);
+        if (name === 'Other' && pick.checked) text.focus();
+      };
+      $('options').append(label);
+    }
+    $('options').append(text);
+  }
+  function render(focus = false) {
+    const batch = groups[group], answers = drafts[group], q = batch[page];
+    $('options').replaceChildren(); $('review').replaceChildren();
+    $('status').textContent = done ? 'Agent resumed' : 'Waiting for your answer';
+    $('activity').classList.toggle('working', done);
+    $('toggle').textContent = closed ? (done ? 'View answers' : 'Answer') : 'Collapse';
+    $('card').hidden = closed;
+    $('options').hidden = !q || done; $('review').hidden = Boolean(q) && !done;
+    $('back').hidden = !page || done; $('next').hidden = done;
+    $('progress').textContent = done ? provider.value : group ? 'Follow-up · ' + provider.value : provider.value;
+    $('hint').textContent = '';
+    if (done) {
+      $('heading').textContent = 'Answers submitted';
+      groups.forEach((batch, index) => summary(batch, drafts[index]));
+    } else if (q) {
+      $('progress').textContent += ' · Question ' + (page + 1) + ' of ' + batch.length;
+      $('heading').textContent = q.title;
+      $('hint').textContent = q.multi ? 'Select all that apply.' : 'Select one answer.';
+      choices(q, answers[page]); $('next').disabled = !usable(answers[page]);
+      $('next').textContent = page === batch.length - 1 ? 'Review answers' : 'Next';
+    } else {
+      $('heading').textContent = 'Review your answers'; summary(batch, answers);
+      $('next').disabled = false; $('next').textContent = 'Submit answers';
+    }
+    if (focus && !closed) $('heading').focus();
+  }
+  $('next').onclick = () => {
+    if (page < groups[group].length) page++;
+    else if (group + 1 < groups.length) { group++; page = 0; }
+    else done = true;
+    render(true);
+  };
+  $('back').onclick = () => { page--; render(true); };
+  $('toggle').onclick = () => { closed = !closed; render(!closed); };
+  $('restart').onclick = reset; provider.onchange = reset;
+  reset();
+</script>
+</html>

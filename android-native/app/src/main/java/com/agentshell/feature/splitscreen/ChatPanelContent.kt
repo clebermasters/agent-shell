@@ -31,6 +31,7 @@ import com.agentshell.data.model.ConnectionStatus
 import com.agentshell.feature.chat.ChatListAnchor
 import com.agentshell.feature.chat.ChatSubmission
 import com.agentshell.feature.chat.ChatDraftWriter
+import com.agentshell.feature.chat.AgentQuestions
 import com.agentshell.feature.chat.AgentActivityBar
 import com.agentshell.feature.chat.preferRemoteChatHistory
 import com.agentshell.feature.chat.remoteChatHistoryOffset
@@ -67,6 +68,7 @@ fun ChatPanelContent(
     windowIndex: Int,
     isAcp: Boolean,
     isFocused: Boolean,
+    onRequestFocus: () -> Unit = {},
 ) {
     val services = rememberSplitScreenServices()
     val activityRepository = services.chatActivityRepository()
@@ -631,7 +633,19 @@ fun ChatPanelContent(
         }
     }
 
+    var questionTerminal by remember(target?.key) { mutableStateOf(false) }
+    if (questionTerminal) {
+        Column(Modifier.fillMaxSize()) {
+            TextButton(onClick = { questionTerminal = false }) { Text("Back to chat") }
+            TerminalPanelContent("$panelId-question", sessionName, windowIndex, isFocused, onRequestFocus)
+        }
+        return
+    }
     Column(modifier = Modifier.fillMaxSize()) {
+        AgentQuestions("$panelId:$sessionName:$windowIndex", if (isAcp) sessionName.removePrefix("acp_").takeIf { it.startsWith("codex:") }
+            else bindingState?.questionScope, isSocketConnected, socketGeneration, webSocketUrl, panelSocket.messages,
+            panelSocket::sendIfConnected, agentActivities[target?.key]?.detail == "Question open in terminal",
+            if (isAcp) null else ({ questionTerminal = true }), serverKey = serverUrl)
         AgentActivityBar(agentActivities[target?.key] ?: AgentActivity(), isSocketConnected)
         ConversationLinkBar(bindingState,
             onRetry = { panelSocket.send(mapOf("type" to "watch-chat-log", "sessionName" to sessionName, "windowIndex" to windowIndex)) })

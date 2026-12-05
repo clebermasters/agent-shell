@@ -37,6 +37,7 @@ mod chat_log;
 mod history;
 mod chat_publication;
 mod codex_app;
+mod agent_input;
 mod cron;
 mod cron_handler;
 mod device_adb;
@@ -347,6 +348,8 @@ async fn run_backend(args: Args) -> Result<()> {
     // colliding with an already-installed server on the default ports.
     let http_port = read_port_from_env("AGENTSHELL_HTTP_PORT", 4010);
     let https_port = read_port_from_env("AGENTSHELL_HTTPS_PORT", 4443);
+
+    agent_input::claude::listen(http_port, app_state.chat_event_store.bindings.clone());
 
     let app = Router::new()
         .merge(protected)

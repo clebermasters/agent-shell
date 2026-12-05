@@ -146,7 +146,6 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
             msg = receiver.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
-                        debug!("Received WebSocket message: {}", text);
                         match serde_json::from_str::<WebSocketMessage>(&text) {
                             Ok(ws_msg) => {
                                 let msg_type = format!("{:?}", std::mem::discriminant(&ws_msg));
@@ -166,7 +165,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                 }
                             }
                             Err(e) => {
-                                error!("Failed to parse WebSocket message: {} - Error: {}", text, e);
+                                error!("Failed to parse WebSocket message: {e}");
                                 let _ = types::send_message(
                                     &ws_state.message_tx,
                                     ServerMessage::Error {
@@ -222,6 +221,27 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     );
 }
 
+async fn question_scope(state: &WsState, scope: &str) -> anyhow::Result<()> {
+    if scope.starts_with("codex:") {
+        anyhow::ensure!(state.chat_target.is_none() &&
+            state.current_session.lock().await.as_deref() == Some(format!("acp_{scope}").as_str()),
+            "Open this Codex chat first");
+        return Ok(());
+    }
+    let (session, window) = state.chat_target.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("Open this terminal chat first"))?;
+    if let Some(token) = scope.strip_prefix("pane:") {
+        let pane = crate::chat_binding::inspect_pane(&format!("{session}:{window}")).await?;
+        anyhow::ensure!(pane.tool == "codex" && pane.token() == token, "The terminal changed");
+    } else if let Some(id) = scope.strip_prefix("binding:") {
+        let binding = binding_cmds::require_binding(state, session, *window).await?;
+        anyhow::ensure!(binding.binding_id == id, "The terminal switched conversations");
+    } else {
+        anyhow::bail!("Unknown question scope");
+    }
+    Ok(())
+}
+
 async fn handle_message(
     msg: WebSocketMessage,
     state: &mut WsState,
@@ -261,6 +281,34 @@ async fn handle_message(
             terminal_cmds::handle_resize(state, cols, rows).await?;
         }
 
+        WebSocketMessage::GetAgentInput { scope } => {
+            if question_scope(state, &scope).await.is_ok() {
+                binding_cmds::send_value(&state.message_tx, crate::agent_input::snapshot(&scope)).await?;
+            }
+        }
+        WebSocketMessage::SubmitAgentInput { scope, request_id, submission_id, answers } => {
+            let result = question_scope(state, &scope).await.and_then(|_| {
+                crate::agent_input::submit(&scope, &request_id, &submission_id, answers)
+            });
+            let (status, error) = match result {
+                Ok(status) => (status, None),
+                Err(e) => ("rejected", Some(e.to_string())),
+            };
+            binding_cmds::send_value(&state.message_tx, serde_json::json!({
+                "type":"agent-input-result", "scope":scope,"requestId":request_id,
+                "submissionId":submission_id,"status":status,"error":error
+            })).await?;
+        }
+        WebSocketMessage::GetAgentInputResult { scope, request_id, submission_id } => {
+            let status = if question_scope(state, &scope).await.is_ok() {
+                crate::agent_input::receipt(&scope, &submission_id, &request_id)
+            } else {
+                "unknown"
+            };
+            binding_cmds::send_value(&state.message_tx,serde_json::json!({
+                "type":"agent-input-result","scope":scope,"requestId":request_id,"submissionId":submission_id,"status":status
+            })).await?;
+        }
         WebSocketMessage::ListWindows { session_name } => {
             session_cmds::handle_list_windows(&state.message_tx, session_name).await?;
         }

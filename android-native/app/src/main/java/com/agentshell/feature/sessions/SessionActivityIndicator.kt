@@ -80,7 +80,11 @@ internal fun SessionActivityBadge(activity: AgentActivity?, now: Long) {
     val label = when (activity.status) {
         AgentActivityStatus.WORKING -> "Working"
         AgentActivityStatus.RECENT_ACTIVITY -> "Recent activity"
-        AgentActivityStatus.WAITING -> "Waiting for you"
+        AgentActivityStatus.WAITING -> when (activity.detail) {
+            "Question open in terminal", "Waiting for your answer" -> "Waiting for your answer"
+            "Waiting for your approval" -> "Approval required"
+            else -> "Waiting for you"
+        }
         AgentActivityStatus.FAILED -> "Failed"
         AgentActivityStatus.IDLE -> if (activity.unreadCompletion) "Finished" else "Idle"
         AgentActivityStatus.UNKNOWN -> if (activity.quietAt != null && activity.source.startsWith("tmux")) "Quiet" else "Status unavailable"

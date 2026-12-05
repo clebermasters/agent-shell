@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Quiet SessionStart hook: register metadata only, never prompt or transcript text."""
+"""Register session identity and forward live Claude questions to the local user socket."""
 import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
+import socket
 import sys
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlsplit
 from process_identity import process_info as native_process_info
 
 
@@ -57,6 +59,41 @@ def save_record(payload, directory):
         Path(temporary).unlink(missing_ok=True)
 
 
+def handle_question(event, pane, identity):
+    if event.get("tool_name") != "AskUserQuestion" or not event.get("prompt_id"):
+        return
+    native_input = event.get("tool_input", {})
+    questions = native_input.get("questions")
+    if not isinstance(questions, list) or not questions:
+        return
+    config = json.loads((Path.home() / ".config/agentshell/chat-binding-hook.json").read_text())
+    port = urlsplit(config["url"]).port or 4010
+    server = int(subprocess.check_output(["tmux", "display-message", "-p", "-t", pane, "#{pid}"],
+                                         text=True, timeout=1))
+    closed = event["hook_event_name"] != "PermissionRequest"
+    payload = {"paneId": pane, "serverPid": server, "serverStart": process_info(server)[1],
+               "agentPid": identity[0], "agentStart": identity[1], "sessionId": event["session_id"],
+               "promptId": event["prompt_id"], "questions": questions, "closed": closed}
+    path = Path.home() / ".local/state/agentshell/questions" / f"{port}.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(1)
+        stream.connect(str(path))
+        stream.sendall(json.dumps(payload).encode() + b"\n")
+        if closed:
+            return
+        stream.settimeout(3598)
+        with stream.makefile("rb") as reader:
+            line = reader.readline(512 * 1024)
+        if not line:
+            return
+        answers = json.loads(line)["answers"]
+        if set(answers) != {q["question"] for q in questions}:
+            return
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {
+            "behavior": "allow", "updatedInput": {**native_input, "answers": answers}}}}), flush=True)
+        stream.sendall(b"+")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tool", choices=["codex", "claude"], required=True)
@@ -67,6 +104,9 @@ def main():
     event = json.loads(sys.stdin.read(512 * 1024))
     identity = owner(args.tool)
     if identity is None:
+        return
+    if args.tool == "claude" and event.get("hook_event_name") in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+        handle_question(event, pane, identity)
         return
     payload = metadata(event, args.tool, pane, *identity)
     if payload is None:

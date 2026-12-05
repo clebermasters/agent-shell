@@ -169,6 +169,8 @@ pub(crate) fn start_direct_watch(
 ) -> JoinHandle<()> {
     let mut receiver = sender(&id).subscribe();
     tokio::spawn(async move {
+        let _questions = id.starts_with("codex:").then(|| tokio_util::task::AbortOnDropHandle::new(
+            tokio::spawn(crate::agent_input::stream(id.clone(), tx.clone()))));
         let session = format!("acp_{id}");
         let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
         loop {

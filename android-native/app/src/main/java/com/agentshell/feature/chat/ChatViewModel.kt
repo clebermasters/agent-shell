@@ -164,7 +164,7 @@ class ChatViewModel @Inject constructor(
     val claudeUsage = systemRepository.claudeUsage
     val codexUsage = systemRepository.codexUsage
 
-    private val webSocketService: WebSocketService get() = chatRepository.webSocketService
+    internal val webSocketService: WebSocketService get() = chatRepository.webSocketService
 
     // Nav args available immediately — no race with LaunchedEffect
     private val navSessionName: String = savedStateHandle["sessionName"] ?: ""

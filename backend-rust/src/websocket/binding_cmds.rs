@@ -113,6 +113,9 @@ pub(crate) async fn start_watch(
     let kiro_slot = state.kiro_chat_output_tx.clone();
     let handle = tokio::spawn(async move {
         let mut child = Child(None);
+        let mut _questions = Child(None);
+        let mut _question_peer = None;
+        let mut active_question_scope = None;
         let mut last = String::new();
         let mut error_sent = false;
         let mut pane_target: Option<String> = pinned;
@@ -140,7 +143,27 @@ pub(crate) async fn start_watch(
                         if let Some(binding) = &resolved.binding {
                             pane_target = Some(binding.pane.pane_id.clone());
                         }
-                        if send_value(&tx, serde_json::json!({"type":"chat-binding","sessionName":session,"windowIndex":window,"state":resolved,"sendReceipts":true})).await.is_err() { return; }
+                        let question_scope = match resolved.tool.as_str() {
+                            "codex" => Some(format!("pane:{}", resolved.pane_token)),
+                            "claude" => resolved.binding.as_ref().map(|b| format!("binding:{}", b.binding_id)),
+                            _ => None,
+                        };
+                        if send_value(&tx, serde_json::json!({"type":"chat-binding","sessionName":session,"windowIndex":window,"state":resolved,"sendReceipts":true,"questionScope":question_scope})).await.is_err() { return; }
+                        if question_scope != active_question_scope {
+                            _questions = Child(question_scope.as_ref().map(|scope| {
+                                tokio::spawn(crate::agent_input::stream(scope.clone(), tx.clone()))
+                            }));
+                            _question_peer = if resolved.tool == "codex" {
+                                let alias = format!("{session}:{window}");
+                                let target = pane_target.as_deref().unwrap_or(&alias);
+                                crate::chat_binding::inspect_pane(target).await.ok()
+                                    .filter(|p| p.token() == resolved.pane_token)
+                                    .map(crate::agent_input::codex::peer)
+                            } else {
+                                None
+                            };
+                            active_question_scope = question_scope;
+                        }
                         if let Some(binding) = resolved
                             .binding
                             .as_ref()
@@ -272,6 +295,10 @@ pub(crate) async fn start_watch(
                     }
                 }
                 Err(error) => {
+                    _questions = Child(None);
+                    _question_peer = None;
+                    active_question_scope = None;
+                    last.clear();
                     if let Some(handle) = child.0.take() {
                         handle.abort();
                     }

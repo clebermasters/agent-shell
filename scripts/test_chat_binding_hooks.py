@@ -36,6 +36,20 @@ class HookTests(unittest.TestCase):
         self.assertEqual(original["hooks"]["Stop"], twice["hooks"]["Stop"])
         self.assertIn("existing-start", json.dumps(twice))
 
+    def test_claude_question_hook_only_handles_its_native_tool(self):
+        existing = {"matcher": "Bash", "hooks": [{"type": "command", "command": "ask-before-running"}]}
+        original = {"hooks": {"PermissionRequest": [existing]}}
+        command = "/usr/bin/python3 /opt/agentshell/hooks/chat-binding-hook.py --tool claude"
+        result = installer.merge_hook(original, command)
+        self.assertEqual(result, installer.merge_hook(result, command))
+        self.assertEqual(existing, result["hooks"]["PermissionRequest"][0])
+        for event in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+            group = result["hooks"][event][-1]
+            self.assertEqual("AskUserQuestion", group["matcher"])
+            self.assertEqual(command, group["hooks"][0]["command"])
+        codex = installer.merge_hook({}, command.replace("claude", "codex"))
+        self.assertNotIn("PermissionRequest", codex["hooks"])
+
     def test_private_record_is_server_scoped_and_replaces_only_same_pane(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary) / "bindings"

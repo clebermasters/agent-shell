@@ -284,6 +284,7 @@ fun ChatScreen(
 
     Scaffold(
         topBar = {
+          Column {
             ChatCompactHeader(
                 title = if (isAcp) "AI Chat" else sessionName,
                 windowIndex = windowIndex,
@@ -309,6 +310,14 @@ fun ChatScreen(
                     { viewModel.navigateToFileBrowser { path -> onNavigateToFileBrowser(path) } }
                 } else null,
             )
+            val questionSocket = viewModel.webSocketService
+            val questionGeneration by questionSocket.connectionGeneration.collectAsStateWithLifecycle()
+            AgentQuestions(chatKey, if (isAcp) sessionName.removePrefix("acp_").takeIf { it.startsWith("codex:") }
+                else uiState.bindingState?.questionScope, connectionStatus == ConnectionStatus.CONNECTED,
+                questionGeneration, questionSocket.currentWebSocketUrl, questionSocket.messages, questionSocket::sendIfConnected,
+                uiState.agentActivity.detail == "Question open in terminal",
+                onSwitchToTerminal?.let { open -> { open(sessionName) } })
+          }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = if (embedded) WindowInsets(0, 0, 0, 0) else ScaffoldDefaults.contentWindowInsets,

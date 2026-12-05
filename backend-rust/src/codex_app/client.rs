@@ -148,6 +148,7 @@ impl CodexAppClient {
 
         let mut child = Command::new("codex")
             .arg("app-server")
+            .args(["-c", "features.default_mode_request_user_input=true"])
             // Keep app-server away from user shell startup hooks. Codex direct
             // sessions can invoke shell tools, and inheriting BASH_ENV/ENV here
             // can trigger recursive third-party shell wrappers before the model
@@ -170,10 +171,8 @@ impl CodexAppClient {
             let mut child_guard = self.child.lock().await;
             *child_guard = Some(child);
         }
-        {
-            let mut stdin_guard = self.stdin.lock().await;
-            *stdin_guard = Some(stdin);
-        }
+        // Pending callbacks must only ever write to the process that issued them.
+        self.stdin = Arc::new(Mutex::new(Some(stdin)));
 
         self.spawn_reader_task(stdout);
         spawn_stderr_drain_task(stderr, "Codex app-server");
@@ -486,6 +485,13 @@ impl CodexAppClient {
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
 
+            let mut questions = crate::agent_input::codex::Calls::default();
+            let question_stdin = stdin.clone();
+            let answer: crate::agent_input::codex::Writer = Arc::new(move |frame| {
+                let stdin = question_stdin.clone();
+                Box::pin(async move { write_value_to_stdin(&stdin, &frame).await.is_ok() })
+            });
+
             while let Ok(Some(response)) = read_rpc_line(&mut reader).await {
                 let value =
                     match response {
@@ -552,6 +558,16 @@ impl CodexAppClient {
                         }
                     };
                 /* Messages are logged by type, never by history body. */
+                match questions.event(&value, None, &answer) {
+                    Ok(true) => continue,
+                    Err(_) => {
+                        if let Some(id) = value.get("id") {
+                            let _ = answer(json!({"id":id,"error":{"code":-32602,"message":"Invalid question request"}})).await;
+                        }
+                        continue;
+                    }
+                    Ok(false) => {}
+                }
                 if is_response_message(&value) {
                     handle_response_message(value, &pending).await;
                     continue;
@@ -1025,20 +1041,12 @@ async fn handle_notification(method: &str, value: sj::Value, event_tx: &mpsc::Se
                     .pointer("/status/type")
                     .and_then(sj::Value::as_str)
                     .unwrap_or("");
-                let waiting = params
-                    .pointer("/status/activeFlags")
-                    .and_then(sj::Value::as_array)
-                    .is_some_and(|flags| {
-                        flags.iter().any(|flag| {
-                            matches!(
-                                flag.as_str(),
-                                Some("waitingOnApproval" | "waitingOnUserInput")
-                            )
-                        })
-                    });
+                let flags = params.pointer("/status/activeFlags").and_then(sj::Value::as_array);
+                let waiting = |kind: &str| flags.is_some_and(|items| items.iter().any(|item|item == kind));
                 use crate::chat_activity::ActivityStatus;
                 let (status, detail) = match kind {
-                    "active" if waiting => (ActivityStatus::Waiting, "Waiting for your input"),
+                    "active" if waiting("waitingOnUserInput") => (ActivityStatus::Waiting, "Waiting for your answer"),
+                    "active" if waiting("waitingOnApproval") => (ActivityStatus::Waiting, "Waiting for your approval"),
                     "active" => (ActivityStatus::Working, "Agent is working"),
                     "idle" => (ActivityStatus::Idle, "Ready for a message"),
                     "systemError" => (ActivityStatus::Failed, "Agent encountered an error"),

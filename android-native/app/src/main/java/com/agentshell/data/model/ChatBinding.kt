@@ -9,6 +9,7 @@ data class ChatBindingState(
     val binding: ConversationBinding?,
     val candidates: List<ConversationCandidate>,
     val detail: String,
+    val questionScope: String? = null,
 ) {
     val canSend get() = status == "bound" && binding != null
 
@@ -27,7 +28,7 @@ data class ChatBindingState(
                 val id = row["id"] as? String ?: return@mapNotNull null
                 ConversationCandidate(id, (row["title"] as? String).orEmpty().ifBlank { "Conversation ${id.take(8)}" }, (row["updatedAt"] as? Number)?.toLong() ?: 0)
             }.orEmpty()
-            return ChatBindingState(state["status"] as? String ?: "unavailable", state["paneToken"] as? String ?: "", state["tool"] as? String ?: "", binding, candidates, state["detail"] as? String ?: "")
+            return ChatBindingState(state["status"] as? String ?: "unavailable", state["paneToken"] as? String ?: "", state["tool"] as? String ?: "", binding, candidates, state["detail"] as? String ?: "", message["questionScope"] as? String)
         }
     }
 }

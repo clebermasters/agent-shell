@@ -19,6 +19,17 @@ def merge_hook(value, command):
     starts = [group for group in starts if group.get("hooks")]
     starts.append({"matcher": "startup|resume|clear|compact|fork", "hooks": [{"type": "command", "command": command, "timeout": 3}]})
     hooks["SessionStart"] = starts
+    if command.endswith("--tool claude"):
+        for event in ("PermissionRequest", "PostToolUse", "PostToolUseFailure"):
+            groups = []
+            for group in hooks.get(event, []):
+                entries = [entry for entry in group.get("hooks", [])
+                           if "chat-binding-hook.py" not in entry.get("command", "")]
+                if entries:
+                    groups.append(dict(group, hooks=entries))
+            groups.append({"matcher": "AskUserQuestion", "hooks": [{"type": "command",
+                           "command": command, "timeout": 3600 if event == "PermissionRequest" else 3}]})
+            hooks[event] = groups
     result["hooks"] = hooks
     return result
 

@@ -12,6 +12,8 @@ When an agent pauses, open **Waiting for your answer** in Android Chat or its sp
 
 Chat retains draft selections in memory across rotation and a WebSocket reconnect. A fresh snapshot must confirm the request before the phone can submit again. Android masks secret answers in the form and review. After a daemon restart, a Codex shared terminal can replay a live callback. Claude’s existing hook connection ends, so an already-open question may need a terminal answer. New questions can open new hook connections.
 
+If Claude is waiting and Chat only offers **Answer in terminal**, WebMux detected the terminal form but has no callback for it. On Linux, deploy the built daemon and its matching hook with `./install.sh --skip-dependencies --binary backend-rust/target/release/agentshell-backend` from the repository root. For a form that was already open at installation time, **Split chat and terminal** shows the live form alongside chat. A fresh Claude session loads the installed hook.
+
 ## WebSocket messages
 
 | Message | Behavior |

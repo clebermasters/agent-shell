@@ -74,6 +74,19 @@ pub(crate) fn codex_question_form(screen: &str) -> Option<&str> {
     Some(&body[start..])
 }
 
+fn claude_question_form(screen: &str) -> bool {
+    if !screen.contains("Type something") && !screen.contains("Review your answers") {
+        return false;
+    }
+    // Claude wraps its navigation hints across rows when Android narrows the pane.
+    let mut tail: Vec<_> = screen.trim_end().lines().rev().take(6).map(str::trim).collect();
+    tail.reverse();
+    let footer = tail.join(" ").to_ascii_lowercase();
+    footer.rsplit_once("enter to select").is_some_and(|(_, hints)| {
+        hints.contains("to navigate") && hints.ends_with("esc to cancel")
+    })
+}
+
 // Restrict recognition to the active footer; transcript text is not a runtime status.
 pub(super) fn classify(text: &str, command: &str) -> Signal {
     // Antigravity may pad the screen with blank lines below its inline UI.
@@ -87,10 +100,8 @@ pub(super) fn classify(text: &str, command: &str) -> Signal {
             );
         }
     }
-    let footer = text.trim_end().lines().next_back().unwrap_or_default().trim().to_ascii_lowercase();
     let clarification = match command {
-        "claude" => footer.contains("enter to select") && footer.contains("to navigate") && footer.contains("esc to cancel")
-            && (text.contains("Type something") || text.contains("Review your answers")),
+        "claude" => claude_question_form(text),
         "codex" | "node" => codex_question_form(text).is_some(),
         _ => false,
     };
@@ -198,6 +209,12 @@ mod tests {
         assert_eq!(classify(claude, "claude").detail, "Question open in terminal");
         assert_ne!(classify(&format!("{claude}\nReady"), "claude").detail, "Question open in terminal");
         assert_ne!(classify("Allow this command?\n1. Allow once\nEnter to select · Tab to navigate · Esc to cancel", "claude").detail, "Question open in terminal");
+    }
+    #[test]
+    fn claude_questions_remain_visible_in_a_narrow_phone_split() {
+        let screen = "4. Type something.\n5. Chat about this\n ↑ 8 more lines\nEnter to select · Tab/Arrow keys to navigate ·\nEsc to cancel";
+        assert_eq!(classify(screen, "claude").detail, "Question open in terminal");
+        assert_ne!(classify(&format!("{screen}\n❯"), "claude").detail, "Question open in terminal");
     }
     #[test]
     fn idle_agy_uses_its_visible_prompt_and_footer() {

@@ -30,10 +30,8 @@ JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 ./gradlew assembleRelease
 # Install APK directly (debug suffix: com.agentshell.debug)
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 
-# Deploy backend
-sudo systemctl stop agentshell
-sudo cp backend-rust/target/release/agentshell-backend /opt/agentshell/backend/
-sudo systemctl start agentshell
+# Deploy a built backend and its matching agent hooks on a provisioned Linux host (from repo root)
+./install.sh --skip-dependencies --binary backend-rust/target/release/agentshell-backend
 
 # Service management
 ./start.sh start|stop|restart|logs|status

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -115,6 +116,30 @@ class BrowserRuntimeTests(unittest.TestCase):
                     runtime.credential_bus({},Path(d),children,None)
             self.assertEqual(caught.exception.code,'CREDENTIAL_BUS_START_FAILED')
             self.assertEqual(children,[proxy])
+    def test_display_probe_allows_an_orphan_but_preserves_active_listeners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)/'X93'
+            runtime.check_display(path)
+            with socket.socket(socket.AF_UNIX) as listener:
+                listener.bind(str(path))
+                listener.listen()
+                with self.assertRaisesRegex(runtime.RuntimeErrorCode, 'DISPLAY_IN_USE'):
+                    runtime.check_display(path)
+            runtime.check_display(path)
+            self.assertTrue(path.is_socket())
+            self.assertFalse(runtime.display_listening(str(path)))
+            if sys.platform.startswith('linux'):
+                with socket.socket(socket.AF_UNIX) as abstract:
+                    abstract.bind('\0' + str(path))
+                    abstract.listen()
+                    with self.assertRaisesRegex(runtime.RuntimeErrorCode, 'DISPLAY_IN_USE'):
+                        runtime.check_display(path)
+            path.unlink()
+            path.touch()
+            with self.assertRaisesRegex(runtime.RuntimeErrorCode, 'DISPLAY_IN_USE'):
+                runtime.check_display(path)
+            self.assertTrue(path.is_file())
+
     def test_port_probe_rejects_live_listener_but_allows_recently_closed_connection(self):
         with socket.socket() as listener, socket.socket() as client:
             listener.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)

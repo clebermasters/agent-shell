@@ -13,6 +13,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -491,6 +492,33 @@ def credential_bus(env, directory, children, log):
     raise RuntimeErrorCode('CREDENTIAL_BUS_START_FAILED')
 
 
+def display_listening(address):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+        probe.settimeout(0.5)
+        try:
+            probe.connect(address)
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except OSError as error:
+            raise RuntimeErrorCode('DISPLAY_IN_USE') from error
+        return True
+
+
+def check_display(path):
+    # Xvnc reclaims stale sockets under its own server lock when it starts.
+    try:
+        entry = path.lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISSOCK(entry.st_mode) or entry.st_uid != os.getuid():
+            raise RuntimeErrorCode('DISPLAY_IN_USE')
+    if display_listening(str(path)):
+        raise RuntimeErrorCode('DISPLAY_IN_USE')
+    if sys.platform.startswith('linux') and display_listening('\0' + str(path)):
+        raise RuntimeErrorCode('DISPLAY_IN_USE')
+
+
 def check_port(port):
     with socket.socket() as probe:
         # A recent viewer leaves TIME_WAIT sockets after a graceful restart.
@@ -551,7 +579,8 @@ def run(value):
                 window_manager().register_host(_runtime_module(), value)
                 record['windowProfileDirectory'] = (value.get('profileDirectory')
                     or profile_metadata(value['userDataDir']).get('last_used') or 'Default')
-            if Path(f'/tmp/.X11-unix/X{value["display"]}').exists(): raise RuntimeErrorCode('DISPLAY_IN_USE')
+            display_socket = Path(f'/tmp/.X11-unix/X{value["display"]}')
+            check_display(display_socket)
             # Check binding without inheriting a listening socket into Xvnc.
             check_port(value['port'])
             authority = directory/'Xauthority'; authority.touch(mode=0o600,exist_ok=True)
@@ -577,7 +606,7 @@ def run(value):
                 children.append(x)
                 for _ in range(50):
                     if stopped or x.poll() is not None: raise RuntimeErrorCode('DISPLAY_START_FAILED')
-                    if Path(f'/tmp/.X11-unix/X{value["display"]}').exists(): break
+                    if display_listening(str(display_socket)): break
                     time.sleep(.1)
                 else: raise RuntimeErrorCode('DISPLAY_START_TIMEOUT')
                 wm=subprocess.Popen(['openbox','--config-file',str(directory/'openbox.xml')],env=env,stdout=log,stderr=log);children.append(wm)

@@ -224,7 +224,9 @@ fn parse(tool: &str, value: &Value, previous: Option<&Evidence>) -> Option<Evide
         let kind = value.get("type")?.as_str()?;
         let completed = kind == "system"
             && value.get("subtype").and_then(Value::as_str) == Some("turn_duration");
+        // Claude also writes local slash commands and their output as user messages.
         let is_input = kind == "user"
+            && value.get("rowSource").and_then(Value::as_str) != Some("local")
             && value.get("isMeta") != Some(&Value::Bool(true))
             && value.get("isCompactSummary") != Some(&Value::Bool(true))
             && value.get("isVisibleInTranscriptOnly") != Some(&Value::Bool(true))
@@ -373,6 +375,33 @@ mod tests {
             ActivityStatus::Idle
         );
         assert!(parse("claude", &serde_json::json!({"type":"assistant","timestamp":"2026-10-08T13:00:00Z","message":{"stop_reason":"tool_use"}}), None).is_none());
+    }
+    #[test]
+    fn claude_local_command_does_not_start_or_replace_a_turn() {
+        use serde_json::json;
+        let user = |prompt: &str, content: &str| json!({
+            "type":"user","timestamp":"2026-12-07T15:46:19.174Z",
+            "promptId":prompt,"message":{"role":"user","content":content}
+        });
+        let mut real = user("original", "Please explain /mcp");
+        real["timestamp"] = json!("2026-12-07T15:18:31.660Z");
+        let working = parse("claude", &real, None).unwrap();
+        assert_eq!(working.status, ActivityStatus::Working);
+        let done = json!({"type":"system","subtype":"turn_duration","timestamp":"2026-12-07T15:20:36.939Z"});
+        let idle = parse("claude", &done, Some(&working)).unwrap();
+        for content in [
+            "<command-name>/mcp</command-name>\n<command-message>mcp</command-message>",
+            "<local-command-stdout>Connected</local-command-stdout>",
+        ] {
+            let mut command = user("local", content);
+            command["rowSource"] = json!("local");
+            for prior in [None, Some(&working), Some(&idle)] {
+                assert!(parse("claude", &command, prior).is_none());
+            }
+        }
+        let next = parse("claude", &user("next", "Continue"), Some(&idle)).unwrap();
+        assert_eq!(next.status, ActivityStatus::Working);
+        assert_eq!(next.turn_id.as_deref(), Some("next"));
     }
     #[test]
     fn partial_json_is_not_consumed_and_log_truncation_resets_state() {

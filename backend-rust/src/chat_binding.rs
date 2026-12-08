@@ -122,17 +122,21 @@ fn remember(binding: &ChatBinding) {
         sources.insert(binding.pane.root_pid, binding.clone());
     }
 }
-pub(crate) fn registered_source(root_pid: u32) -> Option<(u32, PathBuf, String, String)> {
+pub(crate) fn registered_binding(root_pid: u32) -> Option<ChatBinding> {
     let sources = SOURCES.get_or_init(Mutex::default).lock().ok()?;
     let binding = sources.get(&root_pid)?;
     if process_start(binding.pane.agent_pid).ok()? != binding.pane.agent_start {
         return None;
     }
+    Some(binding.clone())
+}
+pub(crate) fn registered_source(root_pid: u32) -> Option<(u32, PathBuf, String, String)> {
+    let binding = registered_binding(root_pid)?;
     Some((
         binding.pane.agent_pid,
-        binding.transcript_path.clone(),
-        binding.pane.tool.clone(),
-        binding.conversation_key.clone(),
+        binding.transcript_path,
+        binding.pane.tool,
+        binding.conversation_key,
     ))
 }
 

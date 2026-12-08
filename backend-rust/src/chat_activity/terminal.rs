@@ -82,9 +82,10 @@ fn claude_question_form(screen: &str) -> bool {
     let mut tail: Vec<_> = screen.trim_end().lines().rev().take(6).map(str::trim).collect();
     tail.reverse();
     let footer = tail.join(" ").to_ascii_lowercase();
-    footer.rsplit_once("enter to select").is_some_and(|(_, hints)| {
-        hints.contains("to navigate") && hints.ends_with("esc to cancel")
-    })
+    footer.ends_with("↑/↓ to navigate · enter to select · esc to cancel")
+        || footer.rsplit_once("enter to select").is_some_and(|(_, hints)| {
+            hints.contains("to navigate") && hints.ends_with("esc to cancel")
+        })
 }
 
 // Restrict recognition to the active footer; transcript text is not a runtime status.
@@ -215,6 +216,13 @@ mod tests {
         let screen = "4. Type something.\n5. Chat about this\n ↑ 8 more lines\nEnter to select · Tab/Arrow keys to navigate ·\nEsc to cancel";
         assert_eq!(classify(screen, "claude").detail, "Question open in terminal");
         assert_ne!(classify(&format!("{screen}\n❯"), "claude").detail, "Question open in terminal");
+    }
+    #[test]
+    fn claude_single_question_navigation_before_enter() {
+        let screen = "Ask · Access path\nWhich path?\n❯ 1. First\n2. Type something else\n↑/↓ to navigate · Enter to select · Esc to cancel";
+        assert_eq!(classify(screen, "claude").detail, "Question open in terminal");
+        assert_eq!(classify(&screen.replace("· Enter", "·\nEnter"), "claude").status, ActivityStatus::Waiting);
+        assert_ne!(classify(&format!("{screen}\n❯"), "claude").status, ActivityStatus::Waiting);
     }
     #[test]
     fn idle_agy_uses_its_visible_prompt_and_footer() {

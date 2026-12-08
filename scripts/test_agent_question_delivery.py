@@ -66,6 +66,9 @@ async def submit_groups(ws, watch, scope, model, connection, keyboard=None):
             if r["questions"][0]["question"] == batch[0]["question"]
         )
         assert req["followUp"] == (index > 0), req
+        if scope.startswith("binding:"):
+            await event(ws, lambda v: v.get("type") == "chat-activity"
+                        and v["state"]["status"] == "waiting" and v["state"]["source"] == "agent-input")
         if index == 0:
             await ws.close()
             ws = await websockets.connect(connection, max_size=16 * 1024 * 1024)
@@ -178,12 +181,17 @@ async def android_answers(serial, apk, root, model, saved_layout):
             "-n",
             "com.agentshell.debug/com.agentshell.MainActivity",
         )
-        await ui.open_chat("fixture")
+        await ui.find("fixture")
+        await ui.find("Waiting for your answer")
+        await ui.click("Chat")
         button = "Waiting for your answer · 2 questions"
+        await ui.find("Question 1 of 2")
+        await ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
         await ui.find(button)
         await ui.click(button)
         await ui.click("Split")
         await ui.click("Next")
+        await ui.find("Question 2 of 2")
         await ui.click("Dark")
         await ui.click("Review")
         await ui.find("Review answers")
@@ -224,9 +232,11 @@ async def android_answers(serial, apk, root, model, saved_layout):
             await ui.find("Question workspace")
             await ui.click("Question workspace")
         else:
+            await ui.find("Follow-up · Question 1 of 1")
+            await ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
             await ui.click("Split chat and terminal")
-        await ui.find("Waiting for your answer · 1 question")
-        await ui.click("Waiting for your answer · 1 question")
+        if not any(n.get("text") == "Left" for n in (await ui.root()).iter("node")):
+            await ui.click("Waiting for your answer · 1 question")
         await ui.click("Left")
         await ui.click("Review")
         await ui.click("Submit answers")

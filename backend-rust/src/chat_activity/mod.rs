@@ -284,8 +284,26 @@ async fn observe_pane(original: Pane, sender: watch::Sender<ActivityState>) {
                                 }
                             }
                         }
-                        if tracker.state.conversation_key.is_none() {
-                            tracker.state.conversation_key = crate::chat_binding::registered_source(root_pid).map(|source| source.3);
+                        if let Some(binding) = crate::chat_binding::registered_binding(root_pid)
+                            .filter(|b| b.pane.server_pid == pane.server_pid && b.pane.pane_id == pane.id)
+                        {
+                            let scope = match binding.pane.tool.as_str() {
+                                "claude" => Some(format!("binding:{}", binding.binding_id)),
+                                "codex" => Some(format!("pane:{}", binding.pane.token())),
+                                _ => None,
+                            };
+                            if !pane.dead && scope.as_deref().is_some_and(crate::agent_input::has_blocking_question) {
+                                tracker.state.status = ActivityStatus::Waiting;
+                                tracker.state.detail = "Waiting for your answer".into();
+                                tracker.state.source = "agent-input".into();
+                                tracker.state.confidence = "reported".into();
+                                tracker.state.finished_at = None;
+                                tracker.state.completion_reason = None;
+                                tracker.state.quiet_at = None;
+                                tracker.state.conversation_key = Some(binding.conversation_key);
+                            } else {
+                                tracker.state.conversation_key.get_or_insert(binding.conversation_key);
+                            }
                         }
                     }
                     Err(_) => tracker.unavailable(),

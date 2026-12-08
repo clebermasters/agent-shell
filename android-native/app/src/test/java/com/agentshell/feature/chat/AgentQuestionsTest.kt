@@ -30,10 +30,18 @@ class AgentQuestionsTest {
         val first = AgentRequest("first", listOf(question), true, false, false)
         val second = first.copy(id = "second", followUp = true)
         state.snapshot(listOf(first))
-        state.open = first.id
+        state.showUnseenBlockingQuestion()
+        assertEquals(first.id, state.open)
+        state.open = null
+        state.snapshot(listOf(first))
+        state.showUnseenBlockingQuestion()
+        assertNull(state.open)
+        state.show(first.id)
         state.drafts[first.id to question.id] = QuestionDraft(text = "Original")
         state.pages[first.id] = 1
+        state.snapshot(emptyList())
         state.snapshot(listOf(second))
+        state.showUnseenBlockingQuestion()
         assertEquals(second.id, state.open)
         assertTrue(state.pages.isEmpty())
         assertTrue(state.drafts.isEmpty())

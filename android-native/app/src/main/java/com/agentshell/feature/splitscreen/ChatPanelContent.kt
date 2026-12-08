@@ -645,7 +645,7 @@ fun ChatPanelContent(
         AgentQuestions("$panelId:$sessionName:$windowIndex", if (isAcp) sessionName.removePrefix("acp_").takeIf { it.startsWith("codex:") }
             else bindingState?.questionScope, isSocketConnected, socketGeneration, webSocketUrl, panelSocket.messages,
             panelSocket::sendIfConnected, agentActivities[target?.key]?.detail == "Question open in terminal",
-            if (isAcp) null else ({ questionTerminal = true }), serverKey = serverUrl)
+            if (isAcp) null else ({ questionTerminal = true }), serverKey = serverUrl, autoOpen = isFocused)
         AgentActivityBar(agentActivities[target?.key] ?: AgentActivity(), isSocketConnected)
         ConversationLinkBar(bindingState,
             onRetry = { panelSocket.send(mapOf("type" to "watch-chat-log", "sessionName" to sessionName, "windowIndex" to windowIndex)) })

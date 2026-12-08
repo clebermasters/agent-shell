@@ -64,10 +64,19 @@ internal class AgentQuestionState : ViewModel() {
     val pages = mutableStateMapOf<String, Int>()
     // Store only opaque delivery identities. The choices and secret text stay in memory.
     val tickets = mutableStateMapOf<String,String>()
+    private val presented = mutableSetOf<String>()
+    fun show(id: String) {
+        presented.add(id)
+        open = id
+        message = null
+    }
+    fun showUnseenBlockingQuestion() {
+        if (open == null) requests.firstOrNull { it.blocking && !it.sending && it.id !in presented }?.let { show(it.id) }
+    }
     fun snapshot(next: List<AgentRequest>) {
         val ids = next.map { it.id }.toSet()
-        val previous = requests.map { it.id }.toSet()
-        if (open != null && open !in ids) open = next.firstOrNull { it.id !in previous }?.id
+        if (open !in ids) open = null
+        presented.retainAll(ids)
         drafts.keys.toList().filter { it.first !in ids }.forEach(drafts::remove)
         pages.keys.toList().filter { it !in ids }.forEach(pages::remove)
         requests = next
@@ -79,6 +88,7 @@ internal fun AgentQuestions(
     sessionKey: String, scope: String?, connected: Boolean, generation: Long, serverUrl: String?,
     packets: Flow<Map<String, Any?>>, send: (Map<String, Any?>, String) -> Boolean,
     terminalQuestion: Boolean = false, onTerminal: (() -> Unit)? = null, serverKey: String? = serverUrl?.substringBefore('?'),
+    autoOpen: Boolean = true,
 ) {
     if (scope == null) {
         if (terminalQuestion && onTerminal != null && connected) TextButton(onClick = onTerminal) { Text("Answer in terminal") }
@@ -121,6 +131,9 @@ internal fun AgentQuestions(
             liveSend(mapOf("type" to "get-agent-input", "scope" to scope), serverUrl)
         }
     }
+    LaunchedEffect(state, fresh, autoOpen, state.requests, state.open) {
+        if (fresh && connected && autoOpen) state.showUnseenBlockingQuestion()
+    }
     // Reconcile lost acknowledgements after rotation or a reconnect. Never replay an answer.
     val pending = state.tickets.toMap()
     LaunchedEffect(state, pending, fresh, serverUrl) {
@@ -134,7 +147,7 @@ internal fun AgentQuestions(
         }
     }
     state.requests.forEach { request ->
-        TextButton(onClick = { state.open = request.id; state.message = null }, modifier = Modifier.fillMaxWidth()) {
+        TextButton(onClick = { state.show(request.id) }, modifier = Modifier.fillMaxWidth()) {
             val label = when {
                 !connected || !fresh -> "Reconnecting"
                 request.sending || request.id in state.tickets -> "Sending answers"

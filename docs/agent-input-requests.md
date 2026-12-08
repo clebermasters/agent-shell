@@ -1,6 +1,6 @@
 # Answering Claude Code and Codex questions from WebMux chat
 
-When an agent pauses, open **Waiting for your answer** in Android Chat or its split pane. Select an option or enter a custom answer when available. **Next** keeps the draft on the phone. **Review** shows the batch, and **Submit answers** returns it to the agent in the same turn. A later batch in that turn appears as a follow-up. [Interactive design preview](prototypes/agent-questions.html)
+When an agent asks a blocking question, Android opens the choices in the active chat. In a split layout, focus the chat pane or tap **Waiting for your answer**. You can dismiss the form and reopen it from the same button. **Question 1 of 1** means the current batch contains one question, which can have several choices. For a larger batch, **Next** advances to the next question and keeps the draft on the phone. **Review** shows the batch, and **Submit answers** returns it to the agent in the same turn. A later batch in that turn appears as a follow-up. [Interactive design preview](prototypes/agent-questions.html)
 
 ## Availability
 

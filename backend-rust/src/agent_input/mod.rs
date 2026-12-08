@@ -163,6 +163,10 @@ fn values(questions: &[Question], answers: &Answers) -> Result<BTreeMap<String, 
     }
     Ok(result)
 }
+pub(crate) fn has_blocking_question(scope: &str) -> bool {
+    REGISTRY.lock().unwrap().pending.values().any(|p| p.scope == scope && p.blocking)
+}
+
 pub fn snapshot(scope: &str) -> Value {
     let reg = REGISTRY.lock().unwrap();
     let requests: Vec<_> = reg.pending.iter().filter(|(_,p)|p.scope==scope).map(|(id,p)|

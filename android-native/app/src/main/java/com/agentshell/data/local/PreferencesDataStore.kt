@@ -316,12 +316,24 @@ class PreferencesDataStore @Inject constructor(
     private fun chatSplitKey(hostId: String, sessionName: String, windowIndex: Int) =
         stringPreferencesKey("chat_split_${ChatTarget.create(hostId, sessionName, windowIndex).key}")
 
+    private fun readChatSplit(raw: String?): ChatSplitPreferences = raw?.let {
+        runCatching { splitJson.decodeFromString<ChatSplitPreferences>(it).normalized() }.getOrNull()
+    } ?: ChatSplitPreferences()
+
     fun chatSplitPreferences(hostId: String, sessionName: String, windowIndex: Int = 0): Flow<ChatSplitPreferences> =
-        dataStore.data.map { prefs ->
-            prefs[chatSplitKey(hostId, sessionName, windowIndex)]?.let { raw ->
-                runCatching { splitJson.decodeFromString<ChatSplitPreferences>(raw).normalized() }.getOrNull()
-            } ?: ChatSplitPreferences()
+        dataStore.data.map { readChatSplit(it[chatSplitKey(hostId, sessionName, windowIndex)]) }
+
+    suspend fun openChatTerminalSplit(target: ChatTarget) {
+        require(!target.isAcp && target.hostId.isNotBlank())
+        dataStore.edit { prefs ->
+            val key = chatSplitKey(target.hostId, target.sessionName, target.windowIndex)
+            prefs[key] = splitJson.encodeToString(readChatSplit(prefs[key]).copy(enabled = true))
+            val browser = readDeployment(target.hostId, prefs)
+            if (browser.chat?.key == target.key && browser.layout.enabled) {
+                prefs[deploymentKey(target.hostId)] = splitJson.encodeToString(browser.copy(layout = browser.layout.copy(enabled = false)))
+            }
         }
+    }
 
     /** One transaction saves orientation, ordering and both divider positions together. */
     suspend fun setChatSplitPreferences(

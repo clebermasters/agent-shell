@@ -19,7 +19,7 @@ data class SplitScreenUiState(
     val panels: List<PanelState> = emptyList(),
     val focusedPanelId: String? = null,
     val maximizedPanelId: String? = null,
-    val availableLayouts: List<PanelLayoutWithPanels> = emptyList(),
+    val availableLayouts: List<PanelLayoutWithPanels>? = null,
     val isLoading: Boolean = true,
     val isEditing: Boolean = false,
     val showSessionPicker: Boolean = false,

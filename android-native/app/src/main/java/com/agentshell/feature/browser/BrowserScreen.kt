@@ -301,7 +301,7 @@ fun BrowserScreen(
                     }
                     DropdownMenu(expanded=fullscreenTools,onDismissRequest={fullscreenTools=false}) {
                         if (onOpenDeployment != null) DropdownMenuItem(
-                            text = { Text("Deployment") },
+                            text = { Text("Split with…") },
                             leadingIcon = { Icon(Icons.Default.Web, null) },
                             onClick = {
                                 fullscreenTools = false
@@ -348,7 +348,7 @@ fun BrowserScreen(
                     if (!embedded && onOpenDeployment != null) TextButton(onClick = onOpenDeployment) {
                         Icon(Icons.Default.Web, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Deployment")
+                        Text("Split with…")
                     }
                     if (ui.launch != null) {
                         if(showWindows) TextButton(onClick={viewModel.windowManager.open()}) {

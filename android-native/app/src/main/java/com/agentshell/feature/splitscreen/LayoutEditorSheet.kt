@@ -20,7 +20,6 @@ fun LayoutEditorSheet(
     currentName: String,
     currentPanelCount: Int,
     onSave: (name: String, panelCount: Int) -> Unit,
-    onCreateEmpty: (panelCount: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf(currentName) }

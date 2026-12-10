@@ -156,7 +156,7 @@ fun ChatCompactHeader(
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     if (onOpenDeployment != null && !embedded) {
                         DropdownMenuItem(
-                            text = { Text("Deployment") },
+                            text = { Text("Web Browser") },
                             leadingIcon = { Icon(Icons.Default.Web, contentDescription = null) },
                             onClick = { showMenu = false; onOpenDeployment() },
                         )

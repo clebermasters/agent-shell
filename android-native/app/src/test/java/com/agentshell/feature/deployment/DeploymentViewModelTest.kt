@@ -7,6 +7,7 @@ import com.agentshell.data.local.HostDao
 import com.agentshell.data.local.PreferencesDataStore
 import com.agentshell.data.model.ChatSplitOrientation
 import com.agentshell.data.model.ChatSplitPreferences
+import com.agentshell.data.model.BrowserCompanion
 import com.agentshell.data.model.ChatTarget
 import com.agentshell.data.model.DeploymentPreferences
 import com.agentshell.data.model.Host
@@ -25,6 +26,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -99,6 +101,33 @@ class DeploymentViewModelTest {
         openStore()
         assertEquals(expected, viewModel().awaitState { it.hostId == "a" })
         assertEquals(ChatSplitPreferences(), prefs.chatSplitPreferences("a", "release", 4).first())
+    }
+
+    @Test fun oldBrowserPairsStillOpenAsChat() {
+        val old = """{"hostId":"a","chat":{"hostId":"a","sessionName":"release","windowIndex":4},"layout":{"enabled":true}}"""
+        val saved = Json.decodeFromString<DeploymentPreferences>(old)
+        assertEquals(BrowserCompanion.CHAT, saved.companion)
+        assertEquals(4, saved.chat?.windowIndex)
+        assertTrue(saved.layout.enabled)
+    }
+
+    @Test fun terminalPairRestoresAndCanBeReplacedByChatTerminalForTheSameWindow() = runBlocking {
+        val vm = viewModel()
+        vm.awaitState { it.hostId == "a" }
+        val target = ChatTarget.create("a", "release", 4)
+        vm.openChat(target, BrowserCompanion.TERMINAL)
+        vm.awaitState { it.chat == target && it.companion == BrowserCompanion.TERMINAL }
+        val direct = ChatTarget.create("a", "direct", isAcp = true)
+        vm.openChat(direct, BrowserCompanion.TERMINAL)
+        assertEquals(target, prefs.deploymentPreferences("a").first().chat)
+
+        val layout = ChatSplitPreferences(false, ChatSplitOrientation.SIDE_BY_SIDE, false, 0.66f, 0.41f)
+        prefs.setChatSplitPreferences("a", "release", 4, layout)
+        prefs.openChatTerminalSplit(ChatTarget.create("a", "release", 2))
+        assertTrue(prefs.deploymentPreferences("a").first().layout.enabled)
+        prefs.openChatTerminalSplit(target)
+        assertEquals(layout.copy(enabled = true), prefs.chatSplitPreferences("a", "release", 4).first())
+        assertFalse(prefs.deploymentPreferences("a").first().layout.enabled)
     }
 
     @Test fun hostChangeRejectsOldPickerAndRestoresEachHostsOwnChat() = runBlocking {

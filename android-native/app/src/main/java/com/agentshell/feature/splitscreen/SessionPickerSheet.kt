@@ -51,6 +51,7 @@ fun SessionPickerSheet(
     onSelectTerminal: (TmuxSession) -> Unit,
     onSelectChat: (TmuxSession, Int) -> Unit,
     onSelectAcpChat: (AcpSession) -> Unit,
+    onSelectBrowser: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -83,6 +84,12 @@ fun SessionPickerSheet(
                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
                         Text("Chat", fontSize = 13.sp)
                     }
+                }
+            }
+
+            if (onSelectBrowser != null) {
+                androidx.compose.material3.TextButton(onClick = { onSelectBrowser(); onDismiss() }) {
+                    Text("Web Browser")
                 }
             }
 

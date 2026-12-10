@@ -44,7 +44,7 @@ data class TerminalUiState(
     val isConnected: Boolean = false,
     val isLoading: Boolean = true,
     val sessionName: String = "",
-    val windowIndex: Int = 0,
+    val windowIndex: Int = -1,
     val terminalError: String? = null,
     val fontSize: Float = AppConfig.DEFAULT_FONT_SIZE,
     val isRecording: Boolean = false,
@@ -76,6 +76,7 @@ class TerminalViewModel @Inject constructor(
     val uiState: StateFlow<TerminalUiState> = _uiState.asStateFlow()
 
     val xTermController = XTermController()
+    val connectionGeneration = webSocketService.connectionGeneration
 
     // Last known terminal dimensions from xterm.js — used for reconnection
     private var lastCols = 80
@@ -126,7 +127,7 @@ class TerminalViewModel @Inject constructor(
         }
         viewModelScope.launch {
             audioService.isRecording.collect { recording ->
-                _uiState.update { it.copy(isRecording = recording) }
+                _uiState.update { it.copy(isRecording = recording && audioService.isRecordingFor()) }
             }
         }
 
@@ -171,7 +172,7 @@ class TerminalViewModel @Inject constructor(
         requestedWindowIndex = windowIndex ?: requestedWindowIndex.takeIf { _uiState.value.sessionName == sessionName }
         terminalReady = true
         _uiState.update {
-            it.copy(sessionName = sessionName, isLoading = true, terminalError = null)
+            it.copy(sessionName = sessionName, windowIndex = requestedWindowIndex ?: -1, isLoading = true, terminalError = null)
         }
         lastCols = cols
         lastRows = rows
@@ -228,6 +229,14 @@ class TerminalViewModel @Inject constructor(
     fun onTerminalInput(data: String) {
         if (_uiState.value.isLoading || _uiState.value.terminalError != null) return
         terminalService.sendInput(data)
+    }
+
+    fun insertPaneDictation(text: String, session: String, window: Int, generation: Long): Boolean {
+        val state = _uiState.value
+        if (state.isLoading || state.terminalError != null || state.sessionName != session ||
+            state.windowIndex != window || connectionGeneration.value != generation) return false
+        val url = webSocketService.currentWebSocketUrl ?: return false
+        return webSocketService.sendIfConnected(mapOf("type" to "input", "data" to text), url)
     }
 
     /** Called when xterm.js resizes (e.g. screen rotation, keyboard). */

@@ -478,7 +478,7 @@ fun ChatScreen(
                                 onValueChange = viewModel::updateDraft,
                                 onSend = { viewModel.sendMessage(uiState.draftMessage) },
                                 isStreaming = uiState.isStreaming,
-                                showVoiceButton = showVoiceButton,
+                                showVoiceButton = showVoiceButton || splitEnabled || embedded,
                                 onCancelRecording = viewModel::cancelVoiceRecording,
                                 isRecording = uiState.isRecording,
                                 isTranscribing = uiState.isTranscribing,

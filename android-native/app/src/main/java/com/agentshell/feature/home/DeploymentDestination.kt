@@ -1,12 +1,15 @@
 package com.agentshell.feature.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,12 +37,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
+import com.agentshell.data.model.BrowserCompanion
 import com.agentshell.data.model.ChatTarget
 import com.agentshell.feature.browser.BrowserScreen
 import com.agentshell.feature.chat.ChatScreen
 import com.agentshell.feature.chat.ChatViewModel
 import com.agentshell.feature.chat.DeploymentWorkspace
 import com.agentshell.feature.deployment.DeploymentViewModel
+import com.agentshell.feature.splitscreen.TerminalPanelContent
 import java.io.IOException
 
 internal data class DeploymentChatRoute(
@@ -72,11 +77,15 @@ internal fun DeploymentDestination(
     val target = routeChat ?: verifiedChat
     val storedChat = preferences?.chat
     val layout = preferences?.layout
-    val paired = layout?.enabled == true && target != null && target.key == storedChat?.key
+    val terminal = preferences?.companion == BrowserCompanion.TERMINAL
+    val paired = (chat == null || !terminal) && layout?.enabled == true && target != null && target.key == storedChat?.key
     val restoreBrowser = chat == null && layout?.enabled == true && verifiedChat == null && !dismissedRestore
 
     LaunchedEffect(layout?.enabled) {
-        if (layout?.enabled == false) paneModels?.release()
+        if (layout?.enabled == false) {
+            paneModels?.release()
+            verifiedChat = null
+        }
     }
 
     val openDeployment: (() -> Unit)? = if (hostId == null) null else {
@@ -139,7 +148,13 @@ internal fun DeploymentDestination(
             onReset = deployment::resetSizes,
             onBack = { nav.popBackStack() },
             onExit = { deployment.closeSplit() },
-            chat = { chatPane(true) },
+            primaryPaneName = if (terminal) "Terminal" else "Chat",
+            primaryPane = {
+                if (terminal) {
+                    val current = checkNotNull(target)
+                    TerminalPanelContent(current.key, current.sessionName, current.windowIndex, isFocused = true, autoFocus = false)
+                } else chatPane(true)
+            },
             browser = { browserPane(true) },
         )
     } else if (chat == null) {
@@ -150,16 +165,20 @@ internal fun DeploymentDestination(
 
     if ((chooseChat || restoreBrowser) && hostId != null) {
         DeploymentChatPicker(
-            hostId, storedChat, navigation,
+            hostId, storedChat, navigation, restoring = !chooseChat, savedCompanion = preferences?.companion ?: BrowserCompanion.CHAT,
             onDismiss = {
                 chooseChat = false
                 dismissedRestore = true
             },
-            onChoose = {
-                verifiedChat = it
+            onChoose = { selected, companion ->
+                if (companion == BrowserCompanion.TERMINAL) paneModels?.release()
+                paneModels?.verifiedChat = selected
+                verifiedChat = selected
                 chooseChat = false
                 dismissedRestore = false
-                if (it.key != storedChat?.key || layout?.enabled != true) deployment.openChat(it)
+                if (selected.key != storedChat?.key || layout?.enabled != true || companion != preferences?.companion) {
+                    deployment.openChat(selected, companion)
+                }
             },
         )
     }
@@ -197,39 +216,48 @@ private fun DeploymentChatPicker(
     saved: ChatTarget?,
     navigation: NavigationViewModel,
     onDismiss: () -> Unit,
-    onChoose: (ChatTarget) -> Unit,
+    restoring: Boolean,
+    savedCompanion: BrowserCompanion,
+    onChoose: (ChatTarget, BrowserCompanion) -> Unit,
 ) {
+    var companion by rememberSaveable(hostId, savedCompanion) { mutableStateOf(savedCompanion) }
     var attempt by remember { mutableIntStateOf(0) }
     val generation by navigation.chatConnectionGeneration.collectAsStateWithLifecycle()
     var choices by remember(hostId, attempt, generation) { mutableStateOf<DeploymentChatChoices?>(null) }
     val choose by rememberUpdatedState(onChoose)
-    LaunchedEffect(hostId, attempt, generation) {
+    LaunchedEffect(hostId, attempt, generation, restoring, saved?.key, savedCompanion) {
         val loaded = try {
-            if (saved != null) navigation.findDeploymentChat(saved)?.let {
-                choose(it)
+            if (restoring && saved != null) navigation.findDeploymentChat(saved)?.let {
+                choose(it, savedCompanion)
                 return@LaunchedEffect
             }
             navigation.deploymentChatChoices(hostId)
         } catch (_: IOException) {
             DeploymentChatChoices(incomplete = true)
         }
-        val remembered = if (saved != null) loaded.chats.firstOrNull { it.key == saved.key } else loaded.lastVisited
-        if (remembered != null) choose(remembered) else choices = loaded
+        choices = loaded
     }
     val loaded = choices
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose a chat") },
+        title = { Text("Split Web Browser with") },
         text = {
             Column {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BrowserCompanion.entries.forEach { mode ->
+                        FilterChip(selected = mode == companion, onClick = { companion = mode },
+                            label = { Text(if (mode == BrowserCompanion.CHAT) "Chat" else "Terminal") })
+                    }
+                }
+                val targets = loaded?.chats.orEmpty().filter { companion == BrowserCompanion.CHAT || !it.isAcp }
                 when {
                     loaded == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    loaded.incomplete -> Text("Some chats could not be loaded. The list refreshes when the server reconnects.")
-                    loaded.chats.isEmpty() -> Text("No chats are available on this server.")
+                    loaded.incomplete -> Text("Some sessions could not be loaded. The list refreshes when the server reconnects.")
+                    targets.isEmpty() -> Text(if (companion == BrowserCompanion.TERMINAL) "No terminal windows are available on this server." else "No chats are available on this server.")
                 }
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(loaded?.chats.orEmpty(), key = { it.key }) { target ->
-                        Column(Modifier.fillMaxWidth().clickable { onChoose(target) }.padding(vertical = 10.dp)) {
+                    items(targets, key = { it.key }) { target ->
+                        Column(Modifier.fillMaxWidth().clickable { onChoose(target, companion) }.padding(vertical = 10.dp)) {
                             Text(if (target.isAcp) target.title.ifBlank { target.sessionName } else target.sessionName)
                             val subtitle = if (target.isAcp) target.cwd.ifBlank { "Direct chat" }
                                 else "Window ${target.windowIndex}" + target.title.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()

@@ -42,6 +42,12 @@ import com.agentshell.feature.hosts.HostSelectionScreen
 import com.agentshell.feature.sessions.SessionsScreen
 import com.agentshell.feature.settings.SettingsScreen
 import com.agentshell.feature.system.SystemScreen
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.rememberUpdatedState
+import com.agentshell.data.model.BrowserCompanion
+import com.agentshell.feature.browser.BrowserScreen
+import com.agentshell.feature.chat.DeploymentWorkspace
+import com.agentshell.feature.terminal.TerminalViewModel
 import com.agentshell.feature.terminal.TerminalScreen
 import com.agentshell.data.model.ChatTarget
 import com.agentshell.feature.share.ShareScreen
@@ -274,23 +280,67 @@ fun AgentShellNavHost(
             val sessionName = Uri.decode(backStackEntry.arguments?.getString("sessionName") ?: "")
             val isSwipeNav = backStackEntry.arguments?.getBoolean("isSwipeNav") ?: false
             val windowIndex = backStackEntry.arguments?.getInt("windowIndex")?.takeIf { it >= 0 }
-            TerminalScreen(
-                sessionName = sessionName,
-                windowIndex = windowIndex,
-                isSwipeNavigation = isSwipeNav,
-                onNavigateBack = { navController.popBackStack() },
-                onSwitchToChat = { name, idx ->
-                    navController.navigate(Routes.chat(name, idx)) { popUpTo(Routes.HOME) }
-                },
-                onNavigateToFileBrowser = { path ->
-                    navController.navigate(Routes.fileBrowser(path))
-                },
-                onSwipeToSession = { name ->
-                    navController.navigate(Routes.terminal(name, isSwipeNav = true)) {
-                        popUpTo(Routes.HOME)
-                    }
-                },
-            )
+            val terminalModel: TerminalViewModel = hiltViewModel()
+            val terminalState by terminalModel.uiState.collectAsStateWithLifecycle()
+            val latestHost by rememberUpdatedState(deploymentState?.hostId)
+            val terminalScope = rememberCoroutineScope()
+            val terminalPane = remember(backStackEntry) {
+                movableContentOf<Boolean> { embedded ->
+                    TerminalScreen(
+                        sessionName = sessionName,
+                        viewModel = terminalModel,
+                        embedded = embedded,
+                        onSplitBrowser = { name, index ->
+                            latestHost?.let { deployment.openChat(ChatTarget.create(it, name, index), BrowserCompanion.TERMINAL) }
+                        },
+                        onSplitChat = { name, index ->
+                            latestHost?.let { host ->
+                                terminalScope.launch {
+                                    try {
+                                        if (viewModel.openChatTerminalSplit(ChatTarget.create(host, name, index))) {
+                                            navController.navigate(Routes.chat(name, index)) { popUpTo(Routes.HOME) }
+                                        }
+                                    } catch (_: java.io.IOException) {
+                                        Toast.makeText(context, "Could not open the split layout. Try again.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                        },
+                        windowIndex = windowIndex,
+                        isSwipeNavigation = isSwipeNav,
+                        onNavigateBack = { navController.popBackStack() },
+                        onSwitchToChat = { name, idx ->
+                            navController.navigate(Routes.chat(name, idx)) { popUpTo(Routes.HOME) }
+                        },
+                        onNavigateToFileBrowser = { path ->
+                            navController.navigate(Routes.fileBrowser(path))
+                        },
+                        onSwipeToSession = { name ->
+                            navController.navigate(Routes.terminal(name, isSwipeNav = true)) {
+                                popUpTo(Routes.HOME)
+                            }
+                        },
+                    )
+                }
+            }
+            val pair = deploymentState
+            val saved = pair?.chat
+            val paired = pair?.layout?.enabled == true && pair.companion == BrowserCompanion.TERMINAL &&
+                saved?.sessionName == terminalState.sessionName && saved?.windowIndex == terminalState.windowIndex
+            if (paired && pair != null) {
+                DeploymentWorkspace(
+                    preferences = pair.layout,
+                    onOrientation = deployment::setOrientation,
+                    onResize = deployment::resize,
+                    onSwap = deployment::swapPanes,
+                    onReset = deployment::resetSizes,
+                    onBack = { navController.popBackStack() },
+                    onExit = deployment::closeSplit,
+                    primaryPaneName = "Terminal",
+                    primaryPane = { terminalPane(true) },
+                    browser = { BrowserScreen(onBack = { navController.popBackStack() }, embedded = true) },
+                )
+            } else terminalPane(false)
         }
 
         // ── Chat ──────────────────────────────────────────────────────────────

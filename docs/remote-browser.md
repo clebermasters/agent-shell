@@ -5,25 +5,20 @@ the selected Linux server. Chrome's address bar, tabs, menus, popups and file
 dialogs stay inside a dedicated graphical display. The Android Browser screen
 provides keyboard shortcuts, fullscreen, viewer zoom and connection recovery.
 
-## Use Chrome and chat together
+## Use Web Browser with Terminal or Chat
 
-**Deployment** puts the remote browser and an AgentShell chat on the same screen.
-
-- From a chat, open **Chat options** (⋮) and tap **Deployment** to bring in the
-  browser for that server.
-- From **Remote browser**, tap **Deployment** in the bottom toolbar. In
-  fullscreen, open the floating controls to find the same action. The app
-  reopens the paired chat or uses the last chat you visited on that server
-  when available. If you need to pick one, tap a chat in **Choose a chat**.
-  Each tmux row shows its session and window. Direct chats also appear here.
-  To pair a different chat, open that chat and choose **Deployment**.
-- Tap **Split layout** in the header or tap the divider to choose **Top /
-  bottom**, **Side by side**, or **Auto**. Drag the divider to resize.
-  Use **Swap chat and browser** to change their order.
-- Press **Back** to leave Deployment. Reopening the paired chat or that server’s
-  remote browser restores the split. The pairing, pane order and sizes also
-  survive an app restart. Tap **Close split** (×) to return to the screen you
-  opened it from and turn off automatic reopening.
+- From **Terminal**, tap **Split screen → Split with Web Browser** to keep the
+  current tmux window open alongside Chrome.
+- From **Chat**, tap **Chat options → Web Browser** to open the browser
+  alongside the conversation.
+- From **Web Browser**, tap **Split with…** in the bottom toolbar or fullscreen
+  controls. Choose **Terminal** or **Chat**, then select the session and window.
+  Direct agent conversations are available under **Chat**.
+- Tap the divider or **Split layout** to stack the panes, place them side by
+  side, or swap them. Drag the divider to resize.
+- **Back** leaves the pair saved. Opening the paired window in the same mode
+  or opening **Web Browser** restores the split, including after an app restart.
+  **Close split** returns to the screen you started from and clears the pairing.
 
 ## Install
 
@@ -227,7 +222,7 @@ restarts keep Chrome alive; the desktop obtains fresh access on reconnect.
 
 ## Sharing the current desktop directory (one environment at a time)
 
-Open **Remote browser** from AgentShell's Home toolbar. If desktop Chrome owns
+Open **Web Browser** from AgentShell's Home toolbar. If desktop Chrome owns
 the configured directory, the screen reports **Chrome is already open**.
 Chrome locks the whole user data directory, including its other profiles; a
 second independent instance cannot safely share it.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise both Deployment entry points through MainActivity on agentshell-ui-poc.
+"""Exercise Web Browser split entry points through MainActivity on agentshell-ui-poc.
 
 Use a -PuiPoc=true debug APK whose debug browser_fixture_ca trusts the fixture
 certificate in --tls-directory (cert.pem and key.pem for 127.0.0.1). Only the
@@ -127,6 +127,25 @@ async def run(args):
         await ui.click(action)
         await ui.click("Done")
 
+    async def type_in_terminal():
+        terminal = await ui.find("Terminal")
+        x1, y1, x2, y2 = ui.bounds(terminal)
+        await ui.adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+        await asyncio.sleep(.4)
+        start = len(chat.events)
+        await ui.adb("shell", "input", "text", "ShellInput")
+        async with asyncio.timeout(8):
+            while "ShellInput" not in "".join(e.get("data", "") for e in chat.events[start:] if e.get("type") == "input"):
+                await asyncio.sleep(.1)
+
+    async def save_layout():
+        # The layout editor initially opens as a half-height bottom sheet on phones.
+        handle = await ui.find("Drag handle")
+        x1, y1, x2, y2 = ui.bounds(handle)
+        x = str((x1 + x2) // 2)
+        await ui.adb("shell", "input", "swipe", x, str((y1 + y2) // 2), x, "75", "380")
+        await ui.click("Save Layout")
+
     async def choose_window(index):
         label = f"Window {index} · window-{index}"
         await ui.find(label)
@@ -154,11 +173,11 @@ async def run(args):
                 await ui.adb("shell", shlex.join(["run-as", PACKAGE, "sqlite3", "databases/agentshell_db", sql]))
                 await start()
                 await ui.find(SESSION)
-                await ui.click("Remote browser")
+                await ui.click("Web Browser")
                 await ui.find(FRAME)
                 original_grants = len(grants)
-                await ui.click("Deployment")
-                await ui.find("Choose a chat")
+                await ui.click("Split with…")
+                await ui.find("Split Web Browser with")
                 await choose_window(1)
                 await workspace()
                 assert any(e.get("type") == "watch-chat-log" and e.get("sessionName") == SESSION
@@ -198,23 +217,23 @@ async def run(args):
                 await key("BACK")
                 await ui.find(SESSION)
                 assert any(e.get("type") == "unwatch-chat-log" for e in chat.events)
-                await ui.click("Remote browser")
+                await ui.click("Web Browser")
                 assert await workspace() == side
                 await ui.adb("shell", "am", "force-stop", PACKAGE)
                 await start()
-                await ui.find("Remote browser")
-                await ui.click("Remote browser")
+                await ui.find("Web Browser")
+                await ui.click("Web Browser")
                 assert await workspace() == side
                 await layout("Top / bottom")
                 assert abs((await workspace())[1] - swapped[1]) <= 3
                 print("Resize, swap, orientation, minimize, Back and cold reopen passed", flush=True)
                 await ui.click("Close split")
-                await ui.find("Deployment")
+                await ui.find("Split with…")
                 await key("BACK")
                 await ui.open_chat(window=0)
                 await ui.set_draft("DeploymentDraft")
                 await ui.click("Chat options")
-                await ui.click("Deployment")
+                await ui.click("Web Browser")
                 await workspace()
                 assert (await ui.field()).get("text") == "DeploymentDraft"
                 await key("BACK")
@@ -226,10 +245,82 @@ async def run(args):
                 assert (await ui.field()).get("text") == "DeploymentDraft"
                 await key("BACK")
                 await ui.find(SESSION)
-                await ui.click("Remote browser")
+                await ui.click("Web Browser")
                 await ui.find(FRAME)
                 assert not any(n.get("content-desc") == "Close split" for n in (await ui.root()).iter("node"))
                 print("Chat entry preserved draft and closing the split disabled restore", flush=True)
+                terminal_divider = "Resize terminal and browser"
+
+                async def attached_since(start):
+                    async with asyncio.timeout(15):
+                        while not any(e.get("type") == "attach-session" and e.get("sessionName") == SESSION
+                                      and e.get("windowIndex") == 1 for e in chat.events[start:]):
+                            await asyncio.sleep(.1)
+
+                await ui.click("Split with…")
+                await ui.click("Terminal")
+                first = len(chat.events)
+                await choose_window(1)
+                await attached_since(first)
+                await ui.find(terminal_divider)
+                await type_in_terminal()
+                await ui.click(terminal_divider)
+                await ui.click("Swap terminal and browser")
+                await ui.click("Done")
+                assert await visible_browser_document()
+                await ui.click("Back")
+                await ui.find(SESSION)
+                first = len(chat.events)
+                await ui.click("Web Browser")
+                await ui.find(terminal_divider)
+                await attached_since(first)
+                await ui.click("Close split")
+                await ui.find("Split with…")
+                await key("BACK")
+                await ui.open_chat(window=1)
+                await ui.click("Chat options")
+                first = len(chat.events)
+                await ui.click("Open terminal")
+                await attached_since(first)
+                await ui.click("Split screen")
+                await ui.click("Split with Web Browser")
+                await ui.find(terminal_divider)
+                await ui.find(FRAME)
+                await type_in_terminal()
+                await ui.click("Close split")
+                await ui.click("Split screen")
+                first = len(chat.events)
+                await ui.click("Split with Chat")
+                await ui.find("Resize chat and terminal")
+                await attached_since(first)
+                print("Terminal and Web Browser split from either screen, restore, and switch to Chat passed", flush=True)
+
+                await ui.click("Back")
+                await ui.find(SESSION)
+                chat.windows = [1]
+                await ui.click("Split Screen")
+                await ui.click("Create New Layout")
+                await save_layout()
+                await ui.click("Assign Session")
+                first = len(chat.events)
+                await ui.click(SESSION)
+                await attached_since(first)
+                await ui.click("Assign Session")
+                await ui.click("Web Browser")
+                await ui.find(FRAME)
+                assert not any(e.get("type") == "attach-session" and e.get("windowIndex") == 0
+                               for e in chat.events[first:])
+                await ui.click("More")
+                await ui.click("Save layout")
+                await save_layout()
+                await key("BACK")
+                await ui.click("Split Screen")
+                await ui.find("Saved layouts")
+                first = len(chat.events)
+                await ui.click("Layout (2 panels)")
+                await attached_since(first)
+                await ui.find(FRAME)
+                print("Saved layout attached a terminal on a server starting at window 1 alongside Web Browser", flush=True)
             except Exception:
                 await ui.screenshot("deployment-failure")
                 (args.output / "fixture-events.json").write_text(json.dumps(chat.events, indent=2))

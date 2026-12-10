@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,9 +53,9 @@ fun TerminalAccessoryBar(
     modifier: Modifier = Modifier,
 ) {
     fun handleKey(key: String) {
-        var sequence = when (key) {
+        val sequence = when (key) {
             "ESC"   -> "\u001b"
-            "TAB"   -> if (shiftActive) "\u001b[Z" else "\t"
+            "TAB"   -> "\t"
             "UP"    -> "\u001b[A"
             "DOWN"  -> "\u001b[B"
             "LEFT"  -> "\u001b[D"
@@ -80,27 +81,7 @@ fun TerminalAccessoryBar(
             else    -> key
         }
 
-        // Apply CTRL: single printable char → control code
-        if (ctrlActive && sequence.length == 1) {
-            val ch = sequence[0]
-            sequence = when {
-                ch in 'a'..'z' -> String(charArrayOf((ch.code - 0x60).toChar()))
-                ch in 'A'..'Z' -> String(charArrayOf((ch.code - 0x40).toChar()))
-                ch == ' '      -> "\u0000"
-                ch == '['      -> "\u001b"
-                ch == '\\'     -> "\u001c"
-                ch == ']'      -> "\u001d"
-                ch == '_'      -> "\u001f"
-                else -> sequence
-            }
-        }
-
-        // Apply ALT: prefix with ESC
-        if (altActive && !sequence.startsWith("\u001b")) {
-            sequence = "\u001b$sequence"
-        }
-
-        onKeyPressed(sequence)
+        onKeyPressed(applyTerminalModifiers(sequence, shift = shiftActive, alt = altActive, ctrl = ctrlActive))
         onModifiersReset()
     }
 
@@ -194,30 +175,36 @@ private fun RepeatableBarKey(
     onClick: () -> Unit,
 ) {
     var isPressed by remember { mutableStateOf(false) }
+    val currentClick by rememberUpdatedState(onClick)
 
     Box(
         modifier = Modifier
             .padding(horizontal = 2.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(4.dp))
             .background(if (isPressed) Color(0xFF505050) else Color(0xFF303030))
-            .pointerInput(onClick) {
+            .pointerInput(initialDelayMs, repeatIntervalMs) {
                 coroutineScope {
                     while (true) {
                         awaitPointerEventScope {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             isPressed = true
+                            // Repeat the original chord even after the one-shot modifiers reset.
+                            val press = currentClick
+                            press()
                             val job = launch {
-                                onClick()
                                 delay(initialDelayMs)
                                 while (true) {
-                                    onClick()
+                                    press()
                                     delay(repeatIntervalMs)
                                 }
                             }
-                            waitForUpOrCancellation()
-                            job.cancel()
-                            isPressed = false
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                job.cancel()
+                                isPressed = false
+                            }
                         }
                     }
                 }

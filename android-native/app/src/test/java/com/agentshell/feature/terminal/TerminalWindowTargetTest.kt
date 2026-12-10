@@ -21,6 +21,14 @@ class TerminalWindowTargetTest {
         assertEquals(3, activeTerminalWindow(listOf(mapOf("id" to 3))))
     }
 
+    @Test fun savedPanelKeepsWindowZeroIfPresentAndOtherwiseUsesTheActiveIndex() {
+        val one = mapOf("index" to 1, "active" to true)
+        val zero = mapOf("index" to 0, "active" to false)
+        assertEquals(0, activeTerminalWindow(listOf(zero, one), preferredWindow = 0))
+        assertEquals(1, activeTerminalWindow(listOf(one), preferredWindow = 0))
+        assertEquals(1, activeTerminalWindow(listOf(zero, one)))
+    }
+
     @Test fun missingOrAmbiguousWindowsNeverGuessZero() {
         assertNull(activeTerminalWindow(emptyList<Any>()))
         assertNull(activeTerminalWindow(listOf(mapOf("id" to 1), mapOf("id" to 2))))

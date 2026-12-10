@@ -5,8 +5,18 @@ split button, and options menu. Tap the title or choose **Connection & usage**
 to expand connection controls, detailed activity, and provider usage. Terminal,
 file browser, theme, and clear-history actions are in the options menu.
 
-For the remote browser and chat together, open **Chat options → Deployment**.
-See [Use Chrome and chat together](remote-browser.md#use-chrome-and-chat-together).
+From **Terminal**, tap **Split screen** and choose **Split with Chat** or
+**Split with Web Browser**. Both keep the current tmux window. From a chat,
+**Chat options → Web Browser** opens the browser alongside the conversation.
+See [Web Browser split controls](remote-browser.md#use-web-browser-with-terminal-or-chat).
+
+Open **Home → Split Screen** to see your saved layouts, most recently used
+first. Tap a layout to open it, or choose **Create New Layout**. Within a layout,
+**More → Layouts** opens the same picker.
+
+Each assigned Terminal or Chat pane has a microphone. Tap it to start recording,
+then tap Stop. Terminal types the transcript at its prompt. Chat adds it to the
+draft for you to review and send. A Web Browser pane has its own **Dictate** control.
 
 Choose **Open terminal** in that menu for terminal-only view. It keeps the
 chat's exact tmux window, and the terminal's chat button returns to that same

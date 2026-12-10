@@ -19,6 +19,9 @@ import okhttp3.OkHttpClient
 @InstallIn(SingletonComponent::class)
 interface SplitScreenEntryPoint {
     fun okHttpClient(): OkHttpClient
+    fun audioService(): com.agentshell.data.services.AudioService
+    fun transcriptionQueue(): com.agentshell.data.services.TranscriptionQueueService
+    fun preferences(): com.agentshell.data.local.PreferencesDataStore
     fun terminalService(): TerminalService
     fun webSocketService(): WebSocketService
     fun chatRepository(): ChatRepository

@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 internal fun ChatComposerLayout(
     modifier: Modifier = Modifier,
     field: @Composable () -> Unit,
-    attach: @Composable () -> Unit,
+    attach: (@Composable () -> Unit)? = null,
     voice: (@Composable () -> Unit)?,
     send: @Composable () -> Unit,
 ) {
@@ -21,7 +21,7 @@ internal fun ChatComposerLayout(
         modifier = modifier,
         content = {
             field()
-            attach()
+            attach?.invoke()
             if (voice != null) voice()
             send()
         },
@@ -52,10 +52,11 @@ internal fun ChatComposerLayout(
             val editor = measurables[0].measure(Constraints(minWidth = fieldWidth, maxWidth = fieldWidth, maxHeight = constraints.maxHeight))
             val height = constraints.constrainHeight(maxOf(editor.height, buttonSize))
             layout(width, height) {
-                buttons[0].placeRelative(0, height - buttonSize)
-                editor.placeRelative(buttonSize, height - editor.height)
-                buttons.drop(1).forEachIndexed { index, button ->
-                    button.placeRelative(buttonSize + fieldWidth + gap + index * buttonSize, height - buttonSize)
+                val leadingWidth = if (attach == null) 0 else buttonSize
+                if (attach != null) buttons.first().placeRelative(0, height - buttonSize)
+                editor.placeRelative(leadingWidth, height - editor.height)
+                buttons.drop(if (attach == null) 0 else 1).forEachIndexed { index, button ->
+                    button.placeRelative(leadingWidth + fieldWidth + gap + index * buttonSize, height - buttonSize)
                 }
             }
         }

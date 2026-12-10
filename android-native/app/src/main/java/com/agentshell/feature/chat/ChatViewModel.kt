@@ -693,7 +693,7 @@ class ChatViewModel @Inject constructor(
         }
         viewModelScope.launch {
             audioService.isRecording.collect { recording ->
-                _uiState.update { it.copy(isRecording = recording) }
+                _uiState.update { it.copy(isRecording = recording && audioService.isRecordingFor()) }
             }
         }
         viewModelScope.launch {

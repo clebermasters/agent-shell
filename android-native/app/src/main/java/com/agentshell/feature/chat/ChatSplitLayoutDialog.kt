@@ -36,6 +36,7 @@ internal fun ChatSplitLayoutDialog(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
     companionPaneName: String = "Terminal",
+    primaryPaneName: String = "Chat",
     savedFor: String = "Saved for this chat",
 ) {
     val config = LocalConfiguration.current
@@ -73,16 +74,16 @@ internal fun ChatSplitLayoutDialog(
                 }
                 Text(
                     if (sideBySide) {
-                        if (preferences.chatFirst) "Chat left · $companionPaneName right" else "$companionPaneName left · Chat right"
+                        if (preferences.chatFirst) "$primaryPaneName left · $companionPaneName right" else "$companionPaneName left · $primaryPaneName right"
                     } else {
-                        if (preferences.chatFirst) "Chat top · $companionPaneName bottom" else "$companionPaneName top · Chat bottom"
+                        if (preferences.chatFirst) "$primaryPaneName top · $companionPaneName bottom" else "$companionPaneName top · $primaryPaneName bottom"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 FilledTonalButton(onClick = onSwap, modifier = Modifier.fillMaxWidth()) {
                     Icon(if (sideBySide) Icons.Default.SwapHoriz else Icons.Default.SwapVert, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-                    Text("Swap chat and ${companionPaneName.lowercase()}")
+                    Text("Swap ${primaryPaneName.lowercase()} and ${companionPaneName.lowercase()}")
                 }
                 Text("Drag the divider to resize. Tap it for layout options.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onReset) { Text("Reset pane sizes") }

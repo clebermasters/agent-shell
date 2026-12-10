@@ -39,7 +39,8 @@ internal fun DeploymentWorkspace(
     onReset: () -> Unit,
     onBack: () -> Unit,
     onExit: () -> Unit,
-    chat: @Composable () -> Unit,
+    primaryPaneName: String,
+    primaryPane: @Composable () -> Unit,
     browser: @Composable () -> Unit,
 ) {
     var showLayout by rememberSaveable { mutableStateOf(false) }
@@ -50,7 +51,7 @@ internal fun DeploymentWorkspace(
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                Text("Deployment", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Text("Web Browser", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 IconButton(onClick = { showLayout = true }) { Icon(Icons.Default.Tune, "Split layout") }
                 IconButton(onClick = onExit) { Icon(Icons.Default.Close, "Close split") }
             }
@@ -60,17 +61,18 @@ internal fun DeploymentWorkspace(
                 onResize = onResize,
                 onSwap = onSwap,
                 onConfigure = { showLayout = true },
+                primaryPaneName = primaryPaneName,
                 companionPaneName = "browser",
                 onChatInteraction = {
                     // Release the remote keyboard even if the user taps a chat message.
                     val focused = hostView.rootView.findFocus()
-                    if (focused is WebView) {
+                    if (primaryPaneName == "Chat" && focused is WebView) {
                         keyboard?.hide()
                         focused.clearFocus()
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
-                chat = chat,
+                chat = primaryPane,
                 companionPane = browser,
             )
         }
@@ -82,6 +84,7 @@ internal fun DeploymentWorkspace(
             onSwap = onSwap,
             onReset = onReset,
             onDismiss = { showLayout = false },
+            primaryPaneName = primaryPaneName,
             companionPaneName = "Browser",
             savedFor = "Saved for this server",
         )

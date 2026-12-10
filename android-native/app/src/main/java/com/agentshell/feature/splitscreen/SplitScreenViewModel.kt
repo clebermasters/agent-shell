@@ -70,6 +70,9 @@ class SplitScreenViewModel @Inject constructor(
                 }
                 _state.update {
                     it.copy(
+                        showLayoutList = false,
+                        maximizedPanelId = null,
+                        isEditing = false,
                         layoutId = layoutId,
                         layoutName = layout.layout.name,
                         panels = panels,
@@ -119,7 +122,7 @@ class SplitScreenViewModel @Inject constructor(
             layoutRepository.deleteLayout(layoutId)
             val s = _state.value
             if (s.layoutId == layoutId) {
-                _state.update { it.copy(layoutId = null, layoutName = "", panels = emptyList()) }
+                _state.update { it.copy(layoutId = null, layoutName = "", panels = emptyList(), showLayoutList = false, maximizedPanelId = null, focusedPanelId = null) }
             }
         }
     }
@@ -255,6 +258,7 @@ class SplitScreenViewModel @Inject constructor(
                 focusedPanelId = panels.firstOrNull()?.id,
                 maximizedPanelId = null,
                 showLayoutEditor = false,
+                showLayoutList = false,
                 isEditing = true,
             )
         }

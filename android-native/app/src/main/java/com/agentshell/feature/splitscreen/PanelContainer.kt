@@ -94,6 +94,7 @@ private fun PanelHeader(
         Icon(
             imageVector = when (panel.panelType) {
                 PanelType.TERMINAL -> Icons.Default.Terminal
+                PanelType.BROWSER -> Icons.Default.Language
                 PanelType.CHAT -> Icons.AutoMirrored.Filled.Chat
             },
             contentDescription = null,
@@ -102,7 +103,7 @@ private fun PanelHeader(
         )
         Spacer(Modifier.width(4.dp))
         Text(
-            text = panel.sessionName.ifEmpty { "Unassigned" },
+            text = if (panel.panelType == PanelType.BROWSER) "Web Browser" else panel.sessionName.ifEmpty { "Unassigned" },
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

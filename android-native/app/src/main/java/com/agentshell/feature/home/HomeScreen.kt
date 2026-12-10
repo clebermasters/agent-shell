@@ -288,7 +288,7 @@ private fun TopBarRow(
 
         com.agentshell.core.theme.ThemeToggleButton()
         IconButton(onClick = onBrowserClick, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.Language, contentDescription = "Remote browser", modifier = Modifier.size(20.dp))
+            Icon(Icons.Default.Language, contentDescription = "Web Browser", modifier = Modifier.size(20.dp))
         }
         IconButton(onClick = onSplitScreenClick, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Dashboard, contentDescription = "Split Screen", modifier = Modifier.size(20.dp))

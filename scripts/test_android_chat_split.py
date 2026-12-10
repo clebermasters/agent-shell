@@ -27,6 +27,7 @@ class Fixture:
     def __init__(self):
         self.events = []
         self.clients = set()
+        self.windows = [0, 1]
 
     async def handle(self, ws):
         assert TOKEN in ws.request.path
@@ -41,10 +42,10 @@ class Fixture:
                 async def send(kind, **values):
                     await ws.send(json.dumps(dict(type=kind, sessionName=session, windowIndex=window, **values)))
                 if kind == "list-sessions":
-                    await send("sessions-list", sessions=[dict(name=name, attached=False, windows=2,
+                    await send("sessions-list", sessions=[dict(name=name, attached=False, windows=len(self.windows),
                         tool="codex", created="2026-11-13T10:00:00Z") for name in [SESSION, OTHER_SESSION]])
                 elif kind == "list-windows":
-                    await send("windows-list", windows=[dict(index=i, id=i, name=f"window-{i}", active=i == 0, panes=1) for i in [0, 1]])
+                    await send("windows-list", windows=[dict(index=i, id=i, name=f"window-{i}", active=i == self.windows[0], panes=1) for i in self.windows])
                 elif kind == "watch-chat-log":
                     key = f"fixture:{session}:{window}"
                     await send("chat-binding", state=dict(status="bound", paneToken="fixture-pane", tool="codex",
@@ -55,7 +56,7 @@ class Fixture:
                     await send("chat-activity", state=dict(status="idle", detail="Ready for your next message", source="codex",
                         confidence="confirmed", conversationKey=key, observedAt=int(time.time()*1000), observerId="split-fixture", sequence=len(self.events)))
                 elif kind == "attach-session":
-                    assert session in [SESSION, OTHER_SESSION] and window in [0, 1]
+                    assert session in [SESSION, OTHER_SESSION] and window in self.windows
                     await send("attached")
                     await send("output", data=f"\u001b[32mAgentShell terminal fixture\u001b[0m\r\nSession: {session} / window {window}\r\n$ ")
                 elif kind == "input":

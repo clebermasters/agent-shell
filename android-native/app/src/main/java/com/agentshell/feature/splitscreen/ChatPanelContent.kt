@@ -28,6 +28,7 @@ import com.agentshell.data.model.ChatMessageParser
 import com.agentshell.data.model.ChatTarget
 import com.agentshell.data.model.AgentActivity
 import com.agentshell.data.model.ConnectionStatus
+import com.agentshell.feature.chat.ChatComposerLayout
 import com.agentshell.feature.chat.ChatListAnchor
 import com.agentshell.feature.chat.ChatSubmission
 import com.agentshell.feature.chat.ChatDraftWriter
@@ -123,6 +124,16 @@ fun ChatPanelContent(
     fun fallbackDraftKey() = "split_chat_draft_${serverUrl.orEmpty()}:${sessionName}_$windowIndex"
     fun draftKey(): String = (bindingState?.binding?.conversationKey ?: history.cachedConversationKey.takeIf { !isAcp })?.let { "chat_draft_native_${serverUrl.orEmpty()}:$it" }
         ?: fallbackDraftKey()
+
+    fun editDraft(text: String) {
+        val key = draftKey()
+        val ticket = activeSubmission
+        draftState.text = text
+        draftState.revision++
+        draftState.activeKey = key
+        draftWriter.save(key, text)
+        draftWriter.afterWrites { ticket?.let { submissions.draftEdited(it.id, text, null) } }
+    }
 
     fun refreshWatch() = panelSocket.send(mapOf("type" to if (isAcp) "watch-acp-chat-log" else "watch-chat-log",
         "sessionName" to sessionName, "sessionId" to sessionName, "windowIndex" to windowIndex))
@@ -684,67 +695,79 @@ fun ChatPanelContent(
                 TextButton(onClick = { receiptCheckVersion += 1; panelSocket.checkConnection() }) { Text("Check") }
             }
         }
-        Row(
+        ChatComposerLayout(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = draftState.text,
-                onValueChange = { text -> draftState.text = text; draftState.revision++; val key = draftKey(); val ticket = activeSubmission
-                    draftState.activeKey = key
-                    draftWriter.save(key, text)
-                    draftWriter.afterWrites { ticket?.let { submissions.draftEdited(it.id, text, null) } } },
-                placeholder = { Text("Message…", fontSize = 13.sp) },
-                modifier = Modifier.weight(1f).focusRequester(focusRequester),
-                singleLine = true,
-                textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
-            )
-            Spacer(Modifier.width(4.dp))
-            IconButton(
-                onClick = {
-                    val text = draftState.text.trim()
-                    if (text.isEmpty()) return@IconButton
-                    val binding = bindingState?.binding
-                    if (!isAcp && binding != null) {
-                        submitBound(draftState.text)
-                        return@IconButton
+            field = {
+                OutlinedTextField(
+                    value = draftState.text,
+                    onValueChange = ::editDraft,
+                    placeholder = { Text("Message…", fontSize = 13.sp) },
+                    modifier = Modifier.focusRequester(focusRequester),
+                    singleLine = true,
+                    textStyle = LocalTextStyle.current.copy(fontSize = 13.sp),
+                )
+            },
+            voice = {
+                key(panelId, target?.key, draftKey()) {
+                    PaneDictationButton(
+                        label = "chat",
+                        enabled = target != null && !draftState.restoring,
+                        onRecordingStarted = onRequestFocus,
+                    ) { text ->
+                        if (draftState.restoring) false else {
+                            editDraft(if (draftState.text.isBlank()) text else "${draftState.text} $text")
+                            true
+                        }
                     }
-                    val url = webSocketUrl ?: return@IconButton
-                    val payload = if (isAcp) mapOf(
-                        "type" to "acp-send-prompt",
-                        "sessionId" to sessionName,
-                        "message" to text,
-                    ) else mapOf(
-                        "type" to "send-chat-message",
-                        "sessionName" to sessionName,
-                        "windowIndex" to windowIndex,
-                        "message" to text,
-                        "notify" to false,
-                    )
-                    if (!sendPanelDraft(draftKey(), draftWriter) { panelSocket.sendIfConnected(payload, url) }) {
-                        submissionError = "Unable to send. Your draft is still here"
-                        return@IconButton
-                    }
-                    messages.add(ChatMessage(
-                        id = "user-${System.currentTimeMillis()}",
-                        type = "user",
-                        content = text,
-                        timestamp = System.currentTimeMillis(),
-                    ))
-                    history.cacheDirty = true
-                    history.cacheRevision += 1
-                    draftState.text = ""
-                    draftState.revision++
-                    coroutineScope.launch {
-                        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1 + if (showOlderHistory) 1 else 0)
-                    }
-                },
-                enabled = draftState.text.isNotBlank() && !awaitingSend && !draftState.restoring && isSocketConnected && (isAcp || bindingState?.canSend != false),
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
-            }
-        }
+                }
+            },
+            send = {
+                IconButton(
+                    onClick = {
+                        val text = draftState.text.trim()
+                        if (text.isEmpty()) return@IconButton
+                        val binding = bindingState?.binding
+                        if (!isAcp && binding != null) {
+                            submitBound(draftState.text)
+                            return@IconButton
+                        }
+                        val url = webSocketUrl ?: return@IconButton
+                        val payload = if (isAcp) mapOf(
+                            "type" to "acp-send-prompt",
+                            "sessionId" to sessionName,
+                            "message" to text,
+                        ) else mapOf(
+                            "type" to "send-chat-message",
+                            "sessionName" to sessionName,
+                            "windowIndex" to windowIndex,
+                            "message" to text,
+                            "notify" to false,
+                        )
+                        if (!sendPanelDraft(draftKey(), draftWriter) { panelSocket.sendIfConnected(payload, url) }) {
+                            submissionError = "Unable to send. Your draft is still here"
+                            return@IconButton
+                        }
+                        messages.add(ChatMessage(
+                            id = "user-${System.currentTimeMillis()}",
+                            type = "user",
+                            content = text,
+                            timestamp = System.currentTimeMillis(),
+                        ))
+                        history.cacheDirty = true
+                        history.cacheRevision += 1
+                        draftState.text = ""
+                        draftState.revision++
+                        coroutineScope.launch {
+                            if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1 + if (showOlderHistory) 1 else 0)
+                        }
+                    },
+                    enabled = draftState.text.isNotBlank() && !awaitingSend && !draftState.restoring && isSocketConnected && (isAcp || bindingState?.canSend != false),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                }
+            },
+        )
     }
 }
 

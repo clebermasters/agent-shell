@@ -19,6 +19,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.agentshell.feature.browser.BrowserScreen
 import com.agentshell.feature.splitscreen.model.PanelState
 import com.agentshell.feature.splitscreen.model.PanelType
 
@@ -31,24 +32,29 @@ fun SplitScreenScreen(
 ) {
     val state by viewModel.state.collectAsState()
 
-    // Handle back press: restore from maximize first, then navigate back
-    BackHandler {
-        if (state.maximizedPanelId != null) {
-            viewModel.restoreFromMaximize()
-        } else {
-            onNavigateBack()
+    val creatingLayout = state.panels.isEmpty() || state.showLayoutList
+    fun back() {
+        when {
+            state.showLayoutList && state.panels.isNotEmpty() -> viewModel.closeLayoutList()
+            state.maximizedPanelId != null -> viewModel.restoreFromMaximize()
+            else -> onNavigateBack()
         }
     }
+    BackHandler { back() }
 
     // Session picker sheet
     if (state.showSessionPicker && state.pickerTargetPanelId != null) {
         SessionPickerSheet(
             tmuxSessions = state.tmuxSessions,
             acpSessions = state.acpSessions,
+            onSelectBrowser = if (state.panels.any { it.panelType == PanelType.BROWSER && it.id != state.pickerTargetPanelId }) null else ({
+                viewModel.changePanelSession(state.pickerTargetPanelId!!, PanelType.BROWSER, sessionName = "")
+            }),
             onSelectTerminal = { session ->
                 viewModel.changePanelSession(
                     panelId = state.pickerTargetPanelId!!,
                     panelType = PanelType.TERMINAL,
+                    windowIndex = -1,
                     sessionName = session.name,
                 )
             },
@@ -72,31 +78,34 @@ fun SplitScreenScreen(
         )
     }
 
-    // Layout list sheet
-    if (state.showLayoutList) {
-        LayoutListSheet(
+    val picker: @Composable () -> Unit = {
+        LayoutPicker(
             layouts = state.availableLayouts,
-            onSelect = { layout ->
-                viewModel.loadLayout(layout.layout.id)
-                viewModel.closeLayoutList()
-            },
-            onDelete = { layout -> viewModel.deleteLayout(layout.layout.id) },
-            onDismiss = { viewModel.closeLayoutList() },
+            onCreate = viewModel::openLayoutEditor,
+            onSelect = { viewModel.loadLayout(it.layout.id) },
+            onDelete = { viewModel.deleteLayout(it.layout.id) },
         )
+    }
+    if (state.showLayoutList && state.panels.isNotEmpty() && !state.showLayoutEditor) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::closeLayoutList,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Box(Modifier.fillMaxHeight(0.8f)) { picker() }
+        }
     }
 
     // Layout editor sheet
     if (state.showLayoutEditor) {
         LayoutEditorSheet(
-            currentName = state.layoutName,
-            currentPanelCount = state.panels.size,
+            currentName = if (creatingLayout) "" else state.layoutName,
+            currentPanelCount = if (creatingLayout) 0 else state.panels.size,
             onSave = { name, panelCount ->
-                if (state.panels.isEmpty() || state.panels.size != panelCount) {
+                if (creatingLayout || state.panels.size != panelCount) {
                     viewModel.createEmptyLayout(panelCount)
                 }
                 viewModel.saveLayout(name)
             },
-            onCreateEmpty = { panelCount -> viewModel.createEmptyLayout(panelCount) },
             onDismiss = { viewModel.closeLayoutEditor() },
         )
     }
@@ -111,10 +120,7 @@ fun SplitScreenScreen(
                     .padding(horizontal = 4.dp, vertical = 0.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
-                    if (state.maximizedPanelId != null) viewModel.restoreFromMaximize()
-                    else onNavigateBack()
-                }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = ::back, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
                 }
                 Text(
@@ -124,29 +130,31 @@ fun SplitScreenScreen(
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                IconButton(onClick = { viewModel.toggleEditing() }, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        if (state.isEditing) Icons.Default.Check else Icons.Default.Edit,
-                        contentDescription = if (state.isEditing) "Done" else "Edit",
-                        modifier = Modifier.size(18.dp),
-                        tint = if (state.isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                Box {
-                    IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
+                if (state.panels.isNotEmpty()) {
+                    IconButton(onClick = { viewModel.toggleEditing() }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            if (state.isEditing) Icons.Default.Check else Icons.Default.Edit,
+                            contentDescription = if (state.isEditing) "Done" else "Edit",
+                            modifier = Modifier.size(18.dp),
+                            tint = if (state.isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
                     }
-                    DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Save layout") },
-                            leadingIcon = { Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            onClick = { showOverflow = false; viewModel.openLayoutEditor() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Load layout") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            onClick = { showOverflow = false; viewModel.openLayoutList() },
-                        )
+                    Box {
+                        IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(18.dp))
+                        }
+                        DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Save layout") },
+                                leadingIcon = { Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflow = false; viewModel.openLayoutEditor() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Layouts") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                onClick = { showOverflow = false; viewModel.openLayoutList() },
+                            )
+                        }
                     }
                 }
             }
@@ -163,14 +171,7 @@ fun SplitScreenScreen(
                 state.isLoading -> {
                     CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 }
-                state.panels.isEmpty() -> {
-                    EmptyState(
-                        onCreateNew = { viewModel.openLayoutEditor() },
-                        onLoadExisting = { viewModel.openLayoutList() },
-                        hasLayouts = state.availableLayouts.isNotEmpty(),
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
+                state.panels.isEmpty() -> picker()
                 else -> {
                     PanelGrid(
                         panels = state.panels,
@@ -202,17 +203,19 @@ private fun PanelContentRouter(
     isFocused: Boolean,
     viewModel: SplitScreenViewModel,
 ) {
-    if (panel.sessionName.isEmpty()) {
+    if (panel.panelType != PanelType.BROWSER && panel.sessionName.isEmpty()) {
         UnassignedPanel(onAssign = { viewModel.openSessionPicker(panel.id) })
         return
     }
 
     when (panel.panelType) {
+        PanelType.BROWSER -> BrowserScreen(onBack = {}, embedded = true)
         PanelType.TERMINAL -> {
             TerminalPanelContent(
                 panelId = panel.id,
                 sessionName = panel.sessionName,
                 windowIndex = panel.windowIndex,
+                resolveSessionWindow = panel.windowIndex <= 0,
                 isFocused = isFocused,
                 onRequestFocus = { viewModel.setFocusedPanel(panel.id) },
             )
@@ -224,6 +227,7 @@ private fun PanelContentRouter(
                 windowIndex = panel.windowIndex,
                 isAcp = panel.isAcp,
                 isFocused = isFocused,
+                onRequestFocus = { viewModel.setFocusedPanel(panel.id) },
             )
         }
     }
@@ -245,44 +249,6 @@ private fun UnassignedPanel(onAssign: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             TextButton(onClick = onAssign) {
                 Text("Assign Session")
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyState(
-    onCreateNew: () -> Unit,
-    onLoadExisting: () -> Unit,
-    hasLayouts: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Icon(
-            Icons.Default.DashboardCustomize,
-            contentDescription = null,
-            modifier = Modifier.size(48.dp),
-            tint = MaterialTheme.colorScheme.outline,
-        )
-        Text(
-            "No panel layout active",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        Button(onClick = onCreateNew) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Create New Layout")
-        }
-        if (hasLayouts) {
-            OutlinedButton(onClick = onLoadExisting) {
-                Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Load Saved Layout")
             }
         }
     }

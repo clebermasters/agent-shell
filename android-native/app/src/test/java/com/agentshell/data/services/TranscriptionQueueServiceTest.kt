@@ -103,6 +103,21 @@ class TranscriptionQueueServiceTest {
         assertNull(queue.pendingResult.value)
     }
 
+    @Test fun splitPaneResultsKeepTheirOwnerAndPreservePendingChatTranscription() = runTest {
+        val queue = TranscriptionQueueService(app, backgroundScope) { _, _ -> TranscriptionResult.Success("dictated") }
+        val results = mutableListOf<TranscriptionQueueService.PendingResult>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { queue.resultEvents.toList(results) }
+        queue.enqueue(audio(), "key", TranscriptionJob.Source.CHAT, "conversation")
+        runCurrent()
+        val chat = queue.pendingResult.value!!
+        for (owner in listOf("first pane", "second pane")) {
+            queue.enqueue(audio(), "key", TranscriptionJob.Source.SPLIT_PANE, owner)
+            runCurrent()
+            assertEquals(owner, results.last().sourceSessionId)
+            assertEquals(chat, queue.pendingResult.value)
+        }
+    }
+
     @Test fun missingAudioAndCopyFailuresHaveContextualCompletionEvents() = runTest {
         var uploads = 0
         val queue = TranscriptionQueueService(app, backgroundScope) { _, _ ->

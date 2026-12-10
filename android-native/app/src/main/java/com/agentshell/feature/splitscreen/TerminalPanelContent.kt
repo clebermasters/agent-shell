@@ -20,6 +20,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.agentshell.data.remote.SessionSocket
+import com.agentshell.feature.terminal.applyTerminalModifiers
+import com.agentshell.feature.terminal.activeTerminalWindow
 import com.agentshell.feature.terminal.TerminalAccessoryBar
 import com.agentshell.terminal.XTermView
 import com.agentshell.terminal.rememberXTermController
@@ -33,6 +35,7 @@ fun TerminalPanelContent(
     isFocused: Boolean,
     onRequestFocus: () -> Unit = {},
     autoFocus: Boolean = true,
+    resolveSessionWindow: Boolean = false,
 ) {
     val services = rememberSplitScreenServices()
     val primarySocket = services.webSocketService()
@@ -50,15 +53,17 @@ fun TerminalPanelContent(
     var termRows by remember { mutableIntStateOf(24) }
     var attachedGeneration by remember(panelSocket, sessionName, windowIndex) { mutableLongStateOf(-1L) }
     var terminalError by remember(panelSocket, sessionName, windowIndex) { mutableStateOf<String?>(null) }
+    var targetWindow by remember(panelSocket, sessionName, windowIndex, resolveSessionWindow) {
+        mutableStateOf(windowIndex.takeUnless { resolveSessionWindow })
+    }
     var focusRequested by remember(panelId) { mutableStateOf(autoFocus) }
     val isAttached = isSocketConnected && attachedGeneration == connectionGeneration
 
-    fun sendToTerminal(message: Map<String, Any?>) {
-        val url = webSocketUrl ?: return
+    fun sendToTerminal(message: Map<String, Any?>): Boolean {
+        val url = webSocketUrl ?: return false
         // Never replay keys or old dimensions into a newly attached terminal after reconnect.
-        if (isAttached && panelSocket.isConnected.value &&
-            attachedGeneration == panelSocket.connectionGeneration.value
-        ) panelSocket.sendIfConnected(message, url)
+        return isAttached && panelSocket.isConnected.value &&
+            attachedGeneration == panelSocket.connectionGeneration.value && panelSocket.sendIfConnected(message, url)
     }
 
     // Start collecting before opening the socket so a fast attach reply cannot be lost.
@@ -67,6 +72,12 @@ fun TerminalPanelContent(
             val messageSession = message["sessionName"] as? String ?: message["session"] as? String
             if (messageSession != null && messageSession != sessionName) return@collect
             when (message["type"] as? String) {
+                "windows-list" -> if (resolveSessionWindow && messageSession == sessionName && targetWindow == null) {
+                    val windows = message["windows"] as? List<*> ?: emptyList<Any>()
+                    // Older layouts stored zero for a session-only terminal. Keep a real window zero when present.
+                    targetWindow = activeTerminalWindow(windows, preferredWindow = windowIndex.takeIf { it >= 0 })
+                    if (targetWindow == null) terminalError = "Unable to identify this terminal's window."
+                }
                 "attached" -> {
                     attachedGeneration = panelSocket.connectionGeneration.value
                     terminalError = null
@@ -96,16 +107,21 @@ fun TerminalPanelContent(
         onDispose { panelSocket.dispose() }
     }
 
-    LaunchedEffect(panelSocket, isSocketConnected, connectionGeneration, isReady, sessionName, windowIndex) {
+    LaunchedEffect(panelSocket, isSocketConnected, connectionGeneration, isReady, sessionName, windowIndex, targetWindow) {
         if (isSocketConnected && isReady && sessionName.isNotEmpty()) {
             attachedGeneration = -1L
             terminalError = null
+            val index = targetWindow
+            if (index == null) {
+                panelSocket.sendIfConnected(mapOf("type" to "list-windows", "sessionName" to sessionName), webSocketUrl ?: return@LaunchedEffect)
+                return@LaunchedEffect
+            }
             controller.clear()
             panelSocket.sendIfConnected(
                 mapOf(
                     "type" to "attach-session",
                     "sessionName" to sessionName,
-                    "windowIndex" to windowIndex,
+                    "windowIndex" to index,
                     "cols" to termCols,
                     "rows" to termRows,
                 ),
@@ -138,22 +154,7 @@ fun TerminalPanelContent(
                 controller = controller,
                 onInput = { data ->
                     if (isFocused && isAttached) {
-                        var processed = data
-                        if (ctrlActive && processed.length == 1) {
-                            val ch = processed[0]
-                            processed = when {
-                                ch in 'a'..'z' -> String(charArrayOf((ch.code - 0x60).toChar()))
-                                ch in 'A'..'Z' -> String(charArrayOf((ch.code - 0x40).toChar()))
-                                ch == ' ' -> "\u0000"
-                                ch == '[' -> "\u001b"
-                                ch == '\\' -> "\u001c"
-                                ch == ']' -> "\u001d"
-                                ch == '_' -> "\u001f"
-                                else -> processed
-                            }
-                        }
-                        if (altActive && !processed.startsWith("\u001b")) processed = "\u001b$processed"
-                        if (shiftActive && processed.length == 1) processed = processed.uppercase()
+                        val processed = applyTerminalModifiers(data, shift = shiftActive, alt = altActive, ctrl = ctrlActive)
                         ctrlActive = false
                         altActive = false
                         shiftActive = false
@@ -178,7 +179,7 @@ fun TerminalPanelContent(
             if (!isFocused) {
                 Box(
                     modifier = Modifier.fillMaxSize().semantics {
-                        contentDescription = "Terminal for $sessionName, window $windowIndex"
+                        contentDescription = targetWindow?.let { "Terminal for $sessionName, window $it" } ?: "Terminal for $sessionName"
                     }.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -189,6 +190,15 @@ fun TerminalPanelContent(
                         if (isReady) controller.requestInputFocus()
                     },
                 )
+            }
+
+            key(panelSocket, sessionName, targetWindow, connectionGeneration) {
+                PaneDictationButton(
+                    label = "terminal",
+                    enabled = isAttached && terminalError == null,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                    onRecordingStarted = onRequestFocus,
+                ) { text -> sendToTerminal(mapOf("type" to "input", "data" to terminalDictationText(text))) }
             }
 
             if (!isAttached || terminalError != null) {

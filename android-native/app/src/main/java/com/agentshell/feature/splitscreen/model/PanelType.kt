@@ -2,7 +2,8 @@ package com.agentshell.feature.splitscreen.model
 
 enum class PanelType(val value: String) {
     TERMINAL("TERMINAL"),
-    CHAT("CHAT");
+    CHAT("CHAT"),
+    BROWSER("BROWSER");
 
     companion object {
         fun fromValue(value: String): PanelType =

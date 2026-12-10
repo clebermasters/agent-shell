@@ -49,6 +49,9 @@ class AudioService @Inject constructor(
 
     // ── Public API ────────────────────────────────────────────────────────────
 
+    @Synchronized
+    fun isRecordingFor(owner: String? = null): Boolean = _isRecording.value && recordingOwner == owner
+
     /** Returns true when the RECORD_AUDIO permission has been granted. */
     fun hasPermission(): Boolean {
         return context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==

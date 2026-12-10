@@ -241,7 +241,8 @@ class TranscriptionQueueService private constructor(
     }
 
     private suspend fun publishResult(result: PendingResult, immediate: Boolean) {
-        if (immediate) _pendingResult.value = result
+        // Split panes consume their own result events while mounted.
+        if (immediate && result.source != TranscriptionJob.Source.SPLIT_PANE) _pendingResult.value = result
         _resultEvents.emit(result)
     }
 

@@ -55,11 +55,13 @@ class NavigationViewModel @Inject constructor(
         val windows = sessions.orEmpty().map { name -> async { catalog.windows(name) } }.awaitAll()
         val directSessions = direct.await()
         val chats = windows.filterNotNull().flatten() + directSessions.orEmpty()
-        val recent = preferencesDataStore.recentChatSessions(hostId).first().firstOrNull()
-        val lastVisited = chats.firstOrNull {
-            recent == if (it.isAcp) "acp:${it.sessionName}" else "tmux:${it.sessionName}\u0000${it.windowIndex}"
-        }
-        DeploymentChatChoices(chats, lastVisited, sessions == null || directSessions == null || windows.any { it == null })
+        DeploymentChatChoices(chats, incomplete = sessions == null || directSessions == null || windows.any { it == null })
+    }
+
+    internal suspend fun openChatTerminalSplit(target: ChatTarget): Boolean {
+        if (hostRepository.getSelectedHostOnce()?.id != target.hostId) return false
+        preferencesDataStore.openChatTerminalSplit(target)
+        return true
     }
 
     suspend fun prepareChatNotification(target: ChatTarget): Boolean {
@@ -73,7 +75,6 @@ class NavigationViewModel @Inject constructor(
 
 internal data class DeploymentChatChoices(
     val chats: List<ChatTarget> = emptyList(),
-    val lastVisited: ChatTarget? = null,
     val incomplete: Boolean = false,
 )
 
@@ -92,7 +93,7 @@ private class DeploymentCatalogReader(
     }
 
     suspend fun windows(name: String) = rows("list-windows", "windows-list", "windows", name)?.mapNotNull { window ->
-        val index = (window["index"] as? Number)?.toInt() ?: return@mapNotNull null
+        val index = ((window["index"] ?: window["id"]) as? Number)?.toInt() ?: return@mapNotNull null
         ChatTarget.create(hostId, name, index, title = window["name"] as? String ?: "")
     }
 

@@ -3,6 +3,7 @@ package com.agentshell.feature.deployment
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agentshell.data.local.PreferencesDataStore
+import com.agentshell.data.model.BrowserCompanion
 import com.agentshell.data.model.ChatSplitOrientation
 import com.agentshell.data.model.ChatSplitPreferences
 import com.agentshell.data.model.ChatTarget
@@ -44,7 +45,7 @@ class DeploymentViewModel @Inject constructor(
                     preferences.deploymentPreferences(hostId)
                         .catch { error ->
                             if (error !is IOException) throw error
-                            _saveErrors.emit("Could not load Deployment for this server.")
+                            _saveErrors.emit("Could not load Web Browser preferences for this server.")
                         }
                         .collect { _state.value = it }
                 }
@@ -57,9 +58,10 @@ class DeploymentViewModel @Inject constructor(
         openChat(ChatTarget.create(hostId, sessionName, windowIndex, isAcp, cwd))
     }
 
-    fun openChat(target: ChatTarget) {
+    fun openChat(target: ChatTarget, companion: BrowserCompanion = BrowserCompanion.CHAT) {
         if (target.hostId != state.value?.hostId || target.sessionName.isBlank() || target.windowIndex < 0) return
-        update(target.hostId) { it.withChat(target) }
+        if (companion == BrowserCompanion.TERMINAL && target.isAcp) return
+        update(target.hostId) { it.withChat(target, companion) }
     }
 
     fun closeSplit() = updateLayout { it.copy(enabled = false) }
@@ -83,7 +85,7 @@ class DeploymentViewModel @Inject constructor(
                 try {
                     edits.withLock { preferences.updateDeploymentPreferences(hostId, transform) }
                 } catch (_: IOException) {
-                    _saveErrors.tryEmit("Could not save Deployment. Try the change again.")
+                    _saveErrors.tryEmit("Could not save Web Browser preferences. Try the change again.")
                 }
             }
         }

@@ -1,5 +1,8 @@
 package com.agentshell.feature.terminal
 
+import com.agentshell.feature.splitscreen.PaneDictationButton
+import com.agentshell.feature.splitscreen.terminalDictationText
+import androidx.compose.runtime.key
 import com.agentshell.core.widgets.ConnectionModeBar
 
 import android.Manifest
@@ -33,14 +36,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.lazy.LazyColumn
@@ -102,6 +103,9 @@ fun TerminalScreen(
     onSwipeToSession: ((sessionName: String) -> Unit)? = null,
     isSwipeNavigation: Boolean = false,
     viewModel: TerminalViewModel = hiltViewModel(),
+    onSplitChat: ((String, Int) -> Unit)? = null,
+    onSplitBrowser: ((String, Int) -> Unit)? = null,
+    embedded: Boolean = false,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
@@ -166,34 +170,7 @@ fun TerminalScreen(
     fun applyModifiers(data: String): String {
         if (!ctrlActive && !altActive && !shiftActive) return data
 
-        var result = data
-
-        // CTRL: single printable char → control code
-        if (ctrlActive && result.length == 1) {
-            val ch = result[0]
-            result = when {
-                ch in 'a'..'z' -> String(charArrayOf((ch.code - 0x60).toChar()))
-                ch in 'A'..'Z' -> String(charArrayOf((ch.code - 0x40).toChar()))
-                ch == ' '      -> "\u0000"  // Ctrl+Space = NUL
-                ch == '['      -> "\u001b"  // Ctrl+[ = ESC
-                ch == '\\'     -> "\u001c"  // Ctrl+\ = FS
-                ch == ']'      -> "\u001d"  // Ctrl+] = GS
-                ch == '_'      -> "\u001f"  // Ctrl+_ = US
-                else -> result
-            }
-        }
-
-        // ALT: prefix with ESC
-        if (altActive && !result.startsWith("\u001b")) {
-            result = "\u001b$result"
-        }
-
-        // SHIFT: uppercase single letters (xterm.js usually handles this, but for accessory bar keys)
-        if (shiftActive && result.length == 1) {
-            result = result.uppercase()
-        }
-
-        // Reset sticky modifiers after applying
+        val result = applyTerminalModifiers(data, shift = shiftActive, alt = altActive, ctrl = ctrlActive)
         ctrlActive = false
         altActive = false
         shiftActive = false
@@ -288,7 +265,7 @@ fun TerminalScreen(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            if (!isFullscreen) {
+            if (!isFullscreen && !embedded) {
                 TopAppBar(
                     title = {
                         Text(
@@ -308,53 +285,28 @@ fun TerminalScreen(
                         }
                     },
                     actions = {
-                        // Selection mode toggle
-                        IconButton(onClick = {
-                            if (isSelectionMode) {
-                                isSelectionMode = false
-                                selectionText = ""
-                            } else {
-                                viewModel.xTermController.getBufferText { text ->
-                                    selectionText = text.trimEnd()
-                                    isSelectionMode = true
+                        if (onSplitBrowser != null || onSplitChat != null) {
+                            var splitMenu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { splitMenu = true },
+                                    enabled = !uiState.isLoading && uiState.terminalError == null && uiState.sessionName == displayName,
+                                ) { Icon(Icons.Default.VerticalSplit, "Split screen") }
+                                DropdownMenu(expanded = splitMenu, onDismissRequest = { splitMenu = false }) {
+                                    onSplitChat?.let { split ->
+                                        DropdownMenuItem(text = { Text("Split with Chat") }, onClick = {
+                                            splitMenu = false
+                                            split(displayName, uiState.windowIndex)
+                                        })
+                                    }
+                                    onSplitBrowser?.let { split ->
+                                        DropdownMenuItem(text = { Text("Split with Web Browser") }, onClick = {
+                                            splitMenu = false
+                                            split(displayName, uiState.windowIndex)
+                                        })
+                                    }
                                 }
                             }
-                        }) {
-                            Icon(
-                                if (isSelectionMode) Icons.Default.Close else Icons.Default.SelectAll,
-                                contentDescription = if (isSelectionMode) "Exit selection" else "Select text",
-                                tint = if (isSelectionMode) Color(0xFFF97316) else MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        // Paste from clipboard
-                        IconButton(onClick = {
-                            clipboardManager.getText()?.text?.let { viewModel.onTerminalInput(it) }
-                        }) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = "Paste")
-                        }
-                        // File browser shortcut
-                        if (onNavigateToFileBrowser != null) {
-                            IconButton(onClick = {
-                                viewModel.navigateToFileBrowser { path ->
-                                    onNavigateToFileBrowser(path)
-                                }
-                            }) {
-                                Icon(Icons.Default.FolderOpen, contentDescription = "File Browser")
-                            }
-                        }
-                        // Fullscreen toggle
-                        IconButton(onClick = { toggleFullscreen() }) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen")
-                        }
-                        // Voice button toggle
-                        IconButton(onClick = {
-                            showVoiceButton = !showVoiceButton
-                            viewModel.setShowVoiceButton(showVoiceButton)
-                        }) {
-                            Icon(
-                                if (showVoiceButton) Icons.Default.Mic else Icons.Default.MicOff,
-                                contentDescription = "Toggle voice button",
-                            )
                         }
                         if (onSwitchToChat != null) {
                             IconButton(
@@ -362,6 +314,45 @@ fun TerminalScreen(
                                 enabled = !uiState.isLoading && uiState.terminalError == null,
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Switch to Chat")
+                            }
+                        }
+                        var showOptions by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { showOptions = true }) {
+                                Icon(Icons.Default.MoreVert, "Terminal options")
+                            }
+                            DropdownMenu(expanded = showOptions, onDismissRequest = { showOptions = false }) {
+                                DropdownMenuItem(text = { Text(if (isSelectionMode) "Exit selection" else "Select text") }, onClick = {
+                                    showOptions = false
+                                    if (isSelectionMode) {
+                                        isSelectionMode = false
+                                        selectionText = ""
+                                    } else {
+                                        viewModel.xTermController.getBufferText { text ->
+                                            selectionText = text.trimEnd()
+                                            isSelectionMode = true
+                                        }
+                                    }
+                                })
+                                DropdownMenuItem(text = { Text("Paste") }, onClick = {
+                                    showOptions = false
+                                    clipboardManager.getText()?.text?.let { viewModel.onTerminalInput(it) }
+                                })
+                                if (onNavigateToFileBrowser != null) {
+                                    DropdownMenuItem(text = { Text("File Browser") }, onClick = {
+                                        showOptions = false
+                                        viewModel.navigateToFileBrowser(onNavigateToFileBrowser)
+                                    })
+                                }
+                                DropdownMenuItem(text = { Text("Fullscreen") }, onClick = {
+                                    showOptions = false
+                                    toggleFullscreen()
+                                })
+                                DropdownMenuItem(text = { Text(if (showVoiceButton) "Hide voice button" else "Show voice button") }, onClick = {
+                                    showOptions = false
+                                    showVoiceButton = !showVoiceButton
+                                    viewModel.setShowVoiceButton(showVoiceButton)
+                                })
                             }
                         }
                     },
@@ -386,7 +377,7 @@ fun TerminalScreen(
                 .imePadding(),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (!isFullscreen) ConnectionModeBar()
+                if (!isFullscreen && !embedded) ConnectionModeBar()
                 uiState.terminalError?.let { message ->
                     Text(message, color = MaterialTheme.colorScheme.error, modifier = Modifier.fillMaxWidth().padding(12.dp))
                 }
@@ -427,7 +418,7 @@ fun TerminalScreen(
                         onHorizontalDragChanged = { dx -> swipeHintDx = dx },
                         onHorizontalSwipeEnd = { dx ->
                             swipeHintDx = 0f
-                            if (recentSessions.size > 1) {
+                            if (!embedded && recentSessions.size > 1) {
                                 val nextIdx = when {
                                     dx > 120f -> currentIndex - 1
                                     dx < -120f -> currentIndex + 1
@@ -469,7 +460,19 @@ fun TerminalScreen(
                 }
             }
 
-            if (showVoiceButton) {
+            if (embedded) {
+                val generation by viewModel.connectionGeneration.collectAsStateWithLifecycle()
+                val session = uiState.sessionName
+                val window = uiState.windowIndex
+                val captureGeneration = generation
+                key(session, window, captureGeneration) {
+                    PaneDictationButton(
+                        label = "terminal",
+                        enabled = uiState.isConnected && !uiState.isLoading && uiState.terminalError == null && window >= 0,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                    ) { text -> viewModel.insertPaneDictation(terminalDictationText(text), session, window, captureGeneration) }
+                }
+            } else if (showVoiceButton) {
                 FloatingVoiceButton(
                     isRecording = uiState.isRecording,
                     isTranscribing = uiState.isTranscribing,
@@ -505,7 +508,7 @@ fun TerminalScreen(
             }
 
             // Swipe navigation dot indicator
-            if (recentSessions.size > 1) {
+            if (!embedded && recentSessions.size > 1) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)

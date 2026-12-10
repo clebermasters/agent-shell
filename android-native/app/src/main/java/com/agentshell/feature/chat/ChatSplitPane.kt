@@ -73,6 +73,7 @@ internal fun ChatSplitPane(
     companionPaneName: String,
     onChatInteraction: () -> Unit,
     modifier: Modifier = Modifier,
+    primaryPaneName: String = "Chat",
     chat: @Composable () -> Unit,
     companionPane: @Composable () -> Unit,
 ) {
@@ -121,8 +122,8 @@ internal fun ChatSplitPane(
                             onDragStopped = { commitResize() },
                         )
                         .semantics {
-                            contentDescription = "Resize chat and $companionPaneName"
-                            stateDescription = "Chat ${(fraction * 100).roundToInt()} percent"
+                            contentDescription = "Resize ${primaryPaneName.lowercase()} and $companionPaneName"
+                            stateDescription = "$primaryPaneName ${(fraction * 100).roundToInt()} percent"
                             progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0.2f..0.8f)
                             onClick(label = "Split layout options") { onConfigure(); true }
                             setProgress { value ->
@@ -133,7 +134,7 @@ internal fun ChatSplitPane(
                                 } else false
                             }
                             customActions = listOf(
-                                CustomAccessibilityAction("Swap chat and $companionPaneName") { onSwap(); true },
+                                CustomAccessibilityAction("Swap ${primaryPaneName.lowercase()} and $companionPaneName") { onSwap(); true },
                                 CustomAccessibilityAction("Split layout options") { onConfigure(); true },
                             )
                         },

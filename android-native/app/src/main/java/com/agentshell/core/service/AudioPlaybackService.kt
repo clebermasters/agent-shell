@@ -2,6 +2,7 @@ package com.agentshell.core.service
 
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -21,7 +22,7 @@ class AudioPlaybackService : MediaSessionService() {
             .setDefaultRequestProperties(mapOf("X-Auth-Token" to BuildConfig.AUTH_TOKEN))
 
         val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(ProgressiveMediaSource.Factory(dataSourceFactory))
+            .setMediaSourceFactory(ProgressiveMediaSource.Factory(DefaultDataSource.Factory(this, dataSourceFactory)))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)

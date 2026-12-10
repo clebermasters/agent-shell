@@ -125,6 +125,7 @@ fun ChatScreen(
     val conversationKey = uiState.bindingState?.binding?.conversationKey
     SideEffect { if (conversationKey != null) lastConversationKey = conversationKey }
     val scrollKey = "$chatKey|${conversationKey ?: lastConversationKey.orEmpty()}"
+    val speechConversation = "${uiState.fileBaseUrl}|$chatKey|${conversationKey ?: uiState.historyConversationKey.orEmpty()}"
     val listState = key(scrollKey) { rememberLazyListState() }
     val savedLayout by layoutViewModel.layout.collectAsStateWithLifecycle()
     val connectionStatus by layoutViewModel.connectionStatus.collectAsStateWithLifecycle()
@@ -425,6 +426,7 @@ fun ChatScreen(
                                             val message = messageRows.message(index)
                                             MessageBubble(
                                                 message = message,
+                                                conversation = speechConversation,
                                                 showThinking = uiState.showThinking,
                                                 showToolCalls = uiState.showToolCalls,
                                                 fileBaseUrl = uiState.fileBaseUrl,

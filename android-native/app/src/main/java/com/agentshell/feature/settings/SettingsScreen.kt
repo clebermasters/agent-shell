@@ -26,6 +26,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import com.agentshell.BuildConfig
+import com.agentshell.feature.speech.ReadAloudSettings
 import com.agentshell.core.config.AppConfig
 import com.agentshell.data.local.PreferencesDataStore
 import com.agentshell.core.util.NotificationHelper
@@ -173,6 +174,8 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    var speechSettings by remember { mutableStateOf(false) }
+    if (speechSettings) ReadAloudSettings { speechSettings = false }
     var obscureApiKey by remember { mutableStateOf(true) }
     val context = LocalContext.current
     val diagnosticScope = rememberCoroutineScope()
@@ -207,7 +210,7 @@ fun SettingsScreen(
             Card {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("OpenAI API Key", style = MaterialTheme.typography.labelLarge)
-                    Text("Required for voice input feature (Whisper)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Used for transcription and OpenAI read aloud", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                     OutlinedTextField(
                         value = state.openaiApiKey,
@@ -270,6 +273,9 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            SectionHeader("Read aloud")
+            OutlinedButton(onClick = { speechSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("Configure read aloud") }
 
             SectionHeader("Notifications")
 

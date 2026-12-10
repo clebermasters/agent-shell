@@ -17,17 +17,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import com.agentshell.data.model.ChatBlockType
+import com.agentshell.data.speech.replyText
+import com.agentshell.feature.speech.ReadAloudButton
 import com.agentshell.data.model.ChatMessage
 import com.agentshell.data.model.ChatMessageType
 import kotlinx.coroutines.delay
 
 /** Copy the reply itself, preserving code and Markdown without hidden thinking or tool output. */
 @Composable
-fun CopyMessageButton(message: ChatMessage) {
+fun ReplyActions(message: ChatMessage, conversation: String) {
     if (message.messageType != ChatMessageType.ASSISTANT) return
-    val text = if (message.blocks.isEmpty()) message.content.orEmpty() else message.blocks
-        .filter { it.blockType == ChatBlockType.TEXT }.mapNotNull { it.text }.joinToString("\n\n")
+    val text = remember(message) { message.replyText() }
     if (text.isBlank()) return
     val clipboard = LocalClipboardManager.current
     var copied by remember(message.id) { mutableStateOf(false) }
@@ -45,4 +45,5 @@ fun CopyMessageButton(message: ChatMessage) {
             modifier = Modifier.size(16.dp),
         )
     }
+    ReadAloudButton(conversation, message.id, text, message.isStreaming)
 }

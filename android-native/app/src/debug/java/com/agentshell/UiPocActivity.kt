@@ -189,6 +189,7 @@ private fun CanvasGallery(initialEndpoint: String, initialSample: Int, dark: Boo
                             "bindingId" to linked.id, "widgetId" to id, "requestId" to request, "message" to text))
                     }
                     if (messagePreview) MessageBubble(
+                        conversation = "preview:$session",
                         message = ChatMessage(id = "message-${block.id}", type = "assistant", timestamp = 0,
                             blocks = listOf(ChatBlock(type = "text", text = "Explore the interactive view below. Maximize this message to use all of your screen."), block)),
                         audioPlayerManager = audio, onWidgetAction = send)

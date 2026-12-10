@@ -123,6 +123,7 @@ data class ChatUiState(
     val isSending: Boolean = false,
     val submissionNotice: String? = null,
     val bindingState: ChatBindingState? = null,
+    val historyConversationKey: String? = null,
     val totalMessageCount: Int = 0,
     val hasMoreMessages: Boolean = false,
     val showThinking: Boolean = true,
@@ -281,6 +282,7 @@ class ChatViewModel @Inject constructor(
                 cachedHistoryComplete = cached.conversation.complete
                 _uiState.update { it.copy(
                     detectedTool = cached.conversation.tool,
+                    historyConversationKey = cachedConversationKey,
                     sessionCwd = it.sessionCwd.ifBlank { cached.conversation.cwd },
                     totalMessageCount = cached.totalMessageCount,
                     hasMoreMessages = cached.hasMore,
@@ -774,6 +776,7 @@ class ChatViewModel @Inject constructor(
                 hasMoreMessages = false,
                 readTrackingReady = false,
                 messages = newMessageList(),
+                historyConversationKey = null,
                 error = null,
                 sessionCwd = "",
                 bindingState = ChatBindingState("checking", "", "", null, emptyList(), "Linking this terminal…"),
@@ -819,6 +822,7 @@ class ChatViewModel @Inject constructor(
                 hasMoreMessages = false,
                 readTrackingReady = false,
                 messages = newMessageList(),
+                historyConversationKey = null,
                 error = null,
                 pendingPermission = null,
                 sessionCwd = cwd,
@@ -1053,7 +1057,7 @@ class ChatViewModel @Inject constructor(
         // History may already know this conversation from disk while the composer
         // still belongs to the old session fallback. Reconcile storage separately.
         if (newKey != null) reconcileConversationDraft(newKey, allowLegacy = oldKey == null)
-        _uiState.update { it.copy(bindingState = next, detectedTool = next.tool.ifBlank { it.detectedTool },
+        _uiState.update { it.copy(bindingState = next, historyConversationKey = cachedConversationKey, detectedTool = next.tool.ifBlank { it.detectedTool },
             isLoading = false, isLoadingMore = false, error = null,
             pendingPermission = if (changed) null else it.pendingPermission,
             firstUnreadMessageId = if (changed) null else it.firstUnreadMessageId) }

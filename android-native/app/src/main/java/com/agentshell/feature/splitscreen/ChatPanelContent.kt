@@ -39,7 +39,7 @@ import com.agentshell.feature.chat.advanceRemoteChatHistoryOffset
 import com.agentshell.data.model.ChatCursor
 import com.agentshell.data.remote.SessionSocket
 import com.agentshell.feature.chat.MarkdownText
-import com.agentshell.feature.chat.CopyMessageButton
+import com.agentshell.feature.chat.ReplyActions
 import com.agentshell.feature.chat.ConversationLinkBar
 import com.agentshell.data.model.ChatBindingState
 import com.agentshell.data.model.acceptsConversationPacket
@@ -649,6 +649,9 @@ fun ChatPanelContent(
         AgentActivityBar(agentActivities[target?.key] ?: AgentActivity(), isSocketConnected)
         ConversationLinkBar(bindingState,
             onRetry = { panelSocket.send(mapOf("type" to "watch-chat-log", "sessionName" to sessionName, "windowIndex" to windowIndex)) })
+        val speechChatKey = if (isAcp) "acp:$sessionName" else "tmux:$sessionName\u0000$windowIndex"
+        val conversation = bindingState?.binding?.conversationKey ?: history.cachedConversationKey.orEmpty()
+        val speechConversation = "${selectedHost?.httpUrl.orEmpty()}/api/chat/files|$speechChatKey|$conversation"
         // Messages
         LazyColumn(
             state = listState,
@@ -666,7 +669,7 @@ fun ChatPanelContent(
             items(messages.toList(), key = { it.id }) { msg ->
                 Column {
                     if (msg.id == firstUnreadId) UnreadDivider()
-                    CompactMessageBubble(msg) { widgetId, text ->
+                    CompactMessageBubble(msg, speechConversation) { widgetId, text ->
                         if (!isAcp) submitBound(text, widgetId)
                     }
                 }
@@ -749,7 +752,7 @@ fun ChatPanelContent(
 // ── Message Rendering ───────────────────────────────────────────────────────
 
 @Composable
-private fun CompactMessageBubble(message: ChatMessage, onWidgetAction: (String, String) -> Unit) {
+private fun CompactMessageBubble(message: ChatMessage, conversation: String, onWidgetAction: (String, String) -> Unit) {
     val isUser = message.messageType == ChatMessageType.USER
     val isToolCall = message.messageType == ChatMessageType.TOOL_CALL
     val isToolResult = message.messageType == ChatMessageType.TOOL_RESULT
@@ -780,7 +783,7 @@ private fun CompactMessageBubble(message: ChatMessage, onWidgetAction: (String, 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(text = label, fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
                 Spacer(Modifier.weight(1f))
-                CopyMessageButton(message)
+                ReplyActions(message, conversation)
             }
 
             // Render blocks if present

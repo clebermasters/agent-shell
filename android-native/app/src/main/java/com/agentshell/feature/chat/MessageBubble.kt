@@ -127,6 +127,7 @@ import kotlin.math.roundToInt
 @Composable
 fun MessageBubble(
     message: ChatMessage,
+    conversation: String,
     showThinking: Boolean = true,
     showToolCalls: Boolean = true,
     fileBaseUrl: String = "",
@@ -150,21 +151,21 @@ fun MessageBubble(
                 Column(Modifier.fillMaxSize().windowInsetsPadding(safeInsets).imePadding()) {
                     Row(Modifier.fillMaxWidth().padding(start = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Expanded message", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        CopyMessageButton(message)
+                        ReplyActions(message, conversation)
                         IconButton(onClick = { expanded = false }) {
                             Icon(Icons.Default.Close, contentDescription = "Close expanded message")
                         }
                     }
                     androidx.compose.material3.HorizontalDivider()
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        MessageBubbleBody(message, showThinking, showToolCalls, fileBaseUrl, audioPlayerManager,
+                        MessageBubbleBody(message, conversation, showThinking, showToolCalls, fileBaseUrl, audioPlayerManager,
                             serverPathBase, onOpenServerPath, onWidgetAction, widgetState, saveWidget, null, true)
                     }
                 }
             }
         }
     } else {
-        MessageBubbleBody(message, showThinking, showToolCalls, fileBaseUrl, audioPlayerManager,
+        MessageBubbleBody(message, conversation, showThinking, showToolCalls, fileBaseUrl, audioPlayerManager,
             serverPathBase, onOpenServerPath, onWidgetAction, widgetState, saveWidget, { expanded = true }, false, modifier)
     }
 }
@@ -172,6 +173,7 @@ fun MessageBubble(
 @Composable
 private fun MessageBubbleBody(
     message: ChatMessage,
+    conversation: String,
     showThinking: Boolean,
     showToolCalls: Boolean,
     fileBaseUrl: String,
@@ -221,7 +223,7 @@ private fun MessageBubbleBody(
                 if (isUser) Spacer(Modifier.weight(1f))
                 MessageHeader(isUser = isUser, isError = isError, isTool = isTool)
                 if (!isUser) Spacer(Modifier.weight(1f))
-                if (message.messageType == ChatMessageType.ASSISTANT) CopyMessageButton(message)
+                if (message.messageType == ChatMessageType.ASSISTANT) ReplyActions(message, conversation)
                 if (onExpand != null) IconButton(onClick = onExpand, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.OpenInFull, contentDescription = "Maximize message", modifier = Modifier.size(18.dp))
                 }

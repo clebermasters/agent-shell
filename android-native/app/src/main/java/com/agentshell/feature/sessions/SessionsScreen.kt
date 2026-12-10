@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -319,7 +320,9 @@ fun SessionsScreen(
                         activities = uiState.tmuxActivities,
                         activityNow = uiState.activityNow,
                         isLoading = uiState.isLoading,
-                        onTap = { session ->
+                        terminalEnabled = uiState.isConnected,
+                        onTerminal = onNavigateToTerminal,
+                        onRowClick = { session ->
                             val finishedWindow = uiState.finishedWindowIndices[session.name]
                             if (!uiState.isConnected || finishedWindow != null) onNavigateToChat(session.name, finishedWindow ?: uiState.cachedWindowIndices[session.name]?.firstOrNull() ?: 0)
                             else onNavigateToTerminal(session.name)
@@ -848,7 +851,9 @@ private fun TmuxSessionList(
     activities: Map<String, AgentActivity> = emptyMap(),
     activityNow: Long = 0,
     isLoading: Boolean,
-    onTap: (TmuxSession) -> Unit,
+    terminalEnabled: Boolean,
+    onTerminal: (String) -> Unit,
+    onRowClick: (TmuxSession) -> Unit,
     onChat: (TmuxSession) -> Unit,
     onKill: (TmuxSession) -> Unit,
     onGit: (TmuxSession) -> Unit,
@@ -879,7 +884,9 @@ private fun TmuxSessionList(
                 rawActivity = activities[session.name],
                 activityNow = activityNow,
                 tags = sessionTagMap[session.name] ?: emptyList(),
-                onTap = { onTap(session) },
+                terminalEnabled = terminalEnabled,
+                onTerminal = { onTerminal(session.name) },
+                onRowClick = { onRowClick(session) },
                 onChat = { onChat(session) },
                 onKill = { onKill(session) },
                 onGit = { onGit(session) },
@@ -897,7 +904,9 @@ private fun TmuxSessionCard(
     rawActivity: AgentActivity? = null,
     activityNow: Long = 0,
     tags: List<SessionTag> = emptyList(),
-    onTap: () -> Unit,
+    terminalEnabled: Boolean,
+    onTerminal: () -> Unit,
+    onRowClick: () -> Unit,
     onChat: () -> Unit,
     onKill: () -> Unit,
     onGit: () -> Unit,
@@ -913,7 +922,7 @@ private fun TmuxSessionCard(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
             .then(sessionActivityBorder(activity))
-            .combinedClickable(onClick = onTap, onLongClick = { showMenu = true }),
+            .combinedClickable(onClick = onRowClick, onLongClick = { showMenu = true }),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -970,8 +979,9 @@ private fun TmuxSessionCard(
             }
 
             FilledTonalButton(
-                onClick = onTap,
-                modifier = Modifier.height(30.dp),
+                onClick = onTerminal,
+                enabled = terminalEnabled,
+                modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             ) {
                 Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -981,7 +991,7 @@ private fun TmuxSessionCard(
             Spacer(Modifier.width(6.dp))
             OutlinedButton(
                 onClick = onChat,
-                modifier = Modifier.height(30.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
             ) {
                 Icon(Icons.Outlined.Chat, contentDescription = null, modifier = Modifier.size(14.dp))

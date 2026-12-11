@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -83,6 +84,7 @@ import kotlin.math.absoluteValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -935,12 +937,26 @@ private fun TmuxSessionCard(
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(session.name, fontWeight = FontWeight.Medium, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${session.windows} win${if (session.attached) " • Attached" else ""}",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.outline,
+                    session.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    buildString {
+                        append(session.windows)
+                        append(if (session.windows == 1) " window" else " windows")
+                        if (session.attached) append(" · Attached")
+                        session.tool?.takeIf { it.isNotBlank() }?.let {
+                            append(" · ")
+                            append(if (it == "opencode") "OpenCode" else it.replaceFirstChar(Char::uppercase))
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SessionActivityBadge(activity, activityNow)
                 if (tags.isNotEmpty()) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -960,58 +976,12 @@ private fun TmuxSessionCard(
                 }
             }
 
-            // AI tool indicator dot
-            session.tool?.let { tool ->
-                val dotColor = when (tool) {
-                    "claude" -> Color(0xFFFF8C00)
-                    "codex" -> Color(0xFF2196F3)
-                    "agy" -> Color(0xFF00BCD4)
-                    "opencode" -> Color(0xFF4CAF50)
-                    "kiro" -> Color(0xFF9C27B0)
-                    else -> Color(0xFF9E9E9E)
-                }
-                Box(
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .size(8.dp)
-                        .background(dotColor, shape = androidx.compose.foundation.shape.CircleShape),
-                )
-            }
-
-            FilledTonalButton(
-                onClick = onTerminal,
-                enabled = terminalEnabled,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Icon(Icons.Default.Terminal, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Term", fontSize = 12.sp)
-            }
-            Spacer(Modifier.width(6.dp))
-            OutlinedButton(
-                onClick = onChat,
-                modifier = Modifier.heightIn(min = 48.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Icon(Icons.Outlined.Chat, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Chat", fontSize = 12.sp)
-            }
-            Spacer(Modifier.width(6.dp))
-            OutlinedButton(
-                onClick = onGit,
-                modifier = Modifier.height(30.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-            ) {
-                Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Git", fontSize = 12.sp)
-            }
-            Spacer(Modifier.width(4.dp))
             Box {
-                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Options", modifier = Modifier.size(18.dp))
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(
+                        Icons.Default.MoreVert, contentDescription = "Options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
@@ -1037,8 +1007,17 @@ private fun TmuxSessionCard(
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 12.dp, bottom = 8.dp)) {
-            SessionActivityBadge(activity, activityNow)
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            color = MaterialTheme.colorScheme.outlineVariant,
+        )
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            SessionAction("Terminal", Icons.Default.Terminal, onTerminal, Modifier.weight(1f), enabled = terminalEnabled)
+            SessionAction("Chat", Icons.Outlined.Chat, onChat, Modifier.weight(1f))
+            SessionAction(
+                "Git", Icons.Default.Code, onGit, Modifier.weight(1f),
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 
@@ -1056,6 +1035,29 @@ private fun TmuxSessionCard(
                 TextButton(onClick = { showKillDialog = false }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@Composable
+private fun SessionAction(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    contentColor: Color = MaterialTheme.colorScheme.primary,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp),
+        shape = MaterialTheme.shapes.small,
+        colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+    ) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
     }
 }
 

@@ -12,9 +12,7 @@ import websockets
 from test_android_chat_split import Fixture, PORT, SESSION, SplitAndroid, verify_apk
 
 
-async def tap_in_row(ui, label, *, enabled=True):
-    # Use physical coordinates so a disabled button accidentally passing its tap
-    # to the parent card also fails the test.
+async def control_in_row(ui, label, *, enabled=True):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         root = await ui.root()
@@ -25,11 +23,16 @@ async def tap_in_row(ui, label, *, enabled=True):
                 if not any(node.get("text") == label for node in control.iter("node")):
                     continue
                 if (control.get("enabled") == "true") == enabled:
-                    left, top, right, bottom = ui.bounds(control)
-                    await ui.adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
-                    return
+                    return control
         await asyncio.sleep(.25)
     raise AssertionError(f"Missing {label!r} in {SESSION!r} with enabled={enabled}")
+
+
+async def tap_in_row(ui, label, *, enabled=True):
+    # Tap coordinates to catch a disabled button passing a press to its parent.
+    control = await control_in_row(ui, label, enabled=enabled)
+    left, top, right, bottom = ui.bounds(control)
+    await ui.adb("shell", "input", "tap", str((left + right) // 2), str((top + bottom) // 2))
 
 
 async def run(ui, apk):
@@ -43,14 +46,14 @@ async def run(ui, apk):
     fixture = Fixture()
     async with websockets.serve(fixture.handle, "127.0.0.1", PORT, close_timeout=1):
         await ui.adb("shell", "am", "start", "-n", "com.agentshell.debug/com.agentshell.MainActivity")
-        await ui.find("Term")
+        await control_in_row(ui, "Terminal")
         now = int(time.time() * 1000)
         completion = dict(type="chat-activity", sessionName=SESSION, windowIndex=1,
                           state=dict(status="idle", completionReason="completed", finishedAt=now,
                                      observedAt=now, observerId="session-tap", sequence=1))
         await asyncio.gather(*(ws.send(json.dumps(completion)) for ws in tuple(fixture.clients)))
         await ui.find("Finished")
-        await tap_in_row(ui, "Term")
+        await tap_in_row(ui, "Terminal")
         await ui.find("Switch to Chat")
         assert any(e.get("type") == "attach-session" and e.get("sessionName") == SESSION
                    and e.get("windowIndex") == 0 for e in fixture.events)
@@ -60,14 +63,14 @@ async def run(ui, apk):
         reply = f"FIXTURE_4: A readable chat message in {SESSION}, window 1."
         await ui.find(reply)
         await ui.adb("shell", "input", "keyevent", "KEYCODE_BACK")
-        await ui.find("Term")
+        await control_in_row(ui, "Terminal")
 
-    await tap_in_row(ui, "Term", enabled=False)
-    await ui.find("Term")
+    await tap_in_row(ui, "Terminal", enabled=False)
+    await control_in_row(ui, "Terminal", enabled=False)
     await ui.open_chat(SESSION, window=1)
     await ui.find(reply)
-    print("Term opened the active terminal, the row opened the unread window, "
-          "and offline Term left the list open while Chat opened cached history.")
+    print("Terminal opened the active window, the row opened the unread reply, "
+          "and offline Terminal left the list open while Chat opened cached history.")
 
 
 if __name__ == "__main__":

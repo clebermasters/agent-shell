@@ -54,6 +54,7 @@ class PreferencesDataStore @Inject constructor(
         val BATTERY_DIAGNOSTICS_ENABLED = booleanPreferencesKey("battery_diagnostics_enabled")
         val CONNECTION_MODE = stringPreferencesKey("connection_mode")
         val CHAT_NOTIFICATIONS_ENABLED = booleanPreferencesKey("chat_notifications_enabled")
+        val CHAT_SUBMISSIONS = stringPreferencesKey("chat_pending_submissions")
         val CHAT_READ_STATES = stringPreferencesKey("chat_read_states")
         val AGENT_FINISHED_ENABLED = booleanPreferencesKey("agent_finished_enabled")
         val AGENT_QUIET_ENABLED = booleanPreferencesKey("agent_quiet_enabled")
@@ -405,13 +406,6 @@ class PreferencesDataStore @Inject constructor(
         }
     }
 
-    suspend fun seedDraftMessageIfMissing(key: String, text: String) {
-        dataStore.edit { prefs ->
-            val draft = stringPreferencesKey(key)
-            if (prefs[draft] == null) prefs[draft] = text
-        }
-    }
-
     /**
      * Consume a legacy session draft when its native identity first becomes
      * known. Callers must not use this to move one native conversation's draft
@@ -451,10 +445,24 @@ class PreferencesDataStore @Inject constructor(
     }
 
     val chatSubmissions: Flow<String>
-        get() = dataStore.data.map { it[stringPreferencesKey("chat_pending_submissions")] ?: "[]" }
+        get() = dataStore.data.map { it[Keys.CHAT_SUBMISSIONS] ?: "[]" }
 
-    suspend fun setChatSubmissions(value: String) {
-        dataStore.edit { it[stringPreferencesKey("chat_pending_submissions")] = value }
+    /** Reserve or update a send and seed its missing draft in the same durable write. */
+    suspend fun updateChatSubmissions(
+        seedDraft: Pair<String, String>? = null,
+        transform: (String) -> String?,
+    ): Boolean {
+        var changed = false
+        dataStore.edit { prefs ->
+            val next = transform(prefs[Keys.CHAT_SUBMISSIONS] ?: "[]") ?: return@edit
+            seedDraft?.let { (key, text) ->
+                val draft = stringPreferencesKey(key)
+                if (prefs[draft] == null) prefs[draft] = text
+            }
+            prefs[Keys.CHAT_SUBMISSIONS] = next
+            changed = true
+        }
+        return changed
     }
 
     // ─── last session / auto-attach ──────────────────────────────────────────

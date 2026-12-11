@@ -1012,10 +1012,12 @@ class ChatViewModel @Inject constructor(
         _uiState.update { it.copy(isSending = true, submissionNotice = pending.notice, error = null) }
         viewModelScope.launch {
             try {
+                val reservationStart = android.os.SystemClock.elapsedRealtime()
                 if (!submissions.begin(pending)) {
                     _uiState.update { it.copy(isSending = false, submissionNotice = null, error = "A previous message is still being checked") }
                     return@launch
                 }
+                val reservationMs = android.os.SystemClock.elapsedRealtime() - reservationStart
                 val payload = buildMap<String, Any?> {
                     put("type", if (widgetId != null) "send-bound-ui-action" else if (pending.file == null) "send-bound-chat-message" else "send-bound-file-to-chat")
                     if (widgetId != null) put("widgetId", widgetId)
@@ -1029,6 +1031,7 @@ class ChatViewModel @Inject constructor(
                 }
                 webSocketService.checkConnection()
                 if (!webSocketService.sendIfConnected(payload, server)) throw java.io.IOException("Unable to send. Your draft is still here; check the connection")
+                logDebug("Chat submission queued on socket request=${pending.id} reserveMs=$reservationMs")
                 recoverSubmissions()
                 delay(30_000)
                 if (submissions.records.first().any { it.id == pending.id && it.waiting }) {
@@ -1221,6 +1224,7 @@ class ChatViewModel @Inject constructor(
         val draft = if (state.draftMessage.isBlank()) text else "${state.draftMessage} $text"
         _uiState.update { it.copy(transcribedText = null) }
         if (text.isBlank()) return
+        logDebug("Applying voice transcript to composer")
         updateDraft(draft)
         viewModelScope.submitVoiceDraft(draft, { isVoiceAutoEnter() }, { _uiState.value.draftMessage }, ::sendMessage)
     }

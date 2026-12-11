@@ -4,10 +4,7 @@ import com.agentshell.data.local.PreferencesDataStore
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -62,60 +59,62 @@ data class ChatSubmission(
 /** Small persisted tickets let a recreated chat reconcile an acknowledgement it missed. */
 @Singleton
 class ChatSubmissionStore @Inject constructor(private val preferences: PreferencesDataStore) {
-    private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private fun decode(raw: String) = runCatching { json.decodeFromString<List<ChatSubmission>>(raw) }.getOrDefault(emptyList())
     val records = preferences.chatSubmissions.distinctUntilChanged().map(::decode).distinctUntilChanged()
 
-    suspend fun begin(ticket: ChatSubmission): Boolean = mutex.withLock {
+    suspend fun begin(ticket: ChatSubmission): Boolean {
+        val seed = if (ticket.widgetId == null) ticket.draftKey to ticket.text else null
+        return preferences.updateChatSubmissions(seed) { raw -> reserve(raw, ticket) }
+    }
+
+    private fun reserve(raw: String, ticket: ChatSubmission): String? {
         val now = System.currentTimeMillis()
-        val all = decode(preferences.chatSubmissions.first()).map {
+        val all = decode(raw).map {
             if (it.waiting && now - it.createdAtMillis > 10 * 60_000L) it.copy(phase = "unknown") else it
         }.filter { it.waiting || now - it.createdAtMillis < 7 * 24 * 60 * 60_000L }
-        if (all.any { it.serverUrl == ticket.serverUrl && it.conversationKey == ticket.conversationKey && it.waiting }) return@withLock false
+        if (all.any { it.serverUrl == ticket.serverUrl && it.conversationKey == ticket.conversationKey && it.waiting }) return null
         val retained = all.filterNot { it.serverUrl == ticket.serverUrl && it.conversationKey == ticket.conversationKey }.toMutableList()
         while (retained.size >= 64) {
             val oldestFinal = retained.filterNot { it.waiting }.minByOrNull { it.createdAtMillis } ?: break
             retained.remove(oldestFinal)
         }
-        if (retained.size >= 64) return@withLock false
-        if (ticket.widgetId == null) preferences.seedDraftMessageIfMissing(ticket.draftKey, ticket.text)
-        preferences.setChatSubmissions(json.encodeToString(retained + ticket))
-        true
+        if (retained.size >= 64) return null
+        return json.encodeToString(retained + ticket)
     }
 
-    suspend fun record(server: String, message: Map<String, Any?>) = mutex.withLock {
-        val old = decode(preferences.chatSubmissions.first())
-        val next = old.map { it.receipt(server, message) }
-        if (old != next) preferences.setChatSubmissions(json.encodeToString(next))
+    private suspend fun updateTickets(transform: (List<ChatSubmission>) -> List<ChatSubmission>) {
+        preferences.updateChatSubmissions { raw ->
+            val old = decode(raw)
+            val next = transform(old)
+            if (next == old) null else json.encodeToString(next)
+        }
     }
 
-    suspend fun checking(id: String, receiptsAvailable: Boolean = true) = mutex.withLock {
-        val old = decode(preferences.chatSubmissions.first())
-        val next = old.map {
+    suspend fun record(server: String, message: Map<String, Any?>) = updateTickets { tickets ->
+        tickets.map { it.receipt(server, message) }
+    }
+
+    suspend fun checking(id: String, receiptsAvailable: Boolean = true) = updateTickets { tickets ->
+        tickets.map {
             if (it.id == id && it.waiting) it.copy(phase = if (receiptsAvailable) "checking" else "unknown") else it
         }
-        if (next != old) preferences.setChatSubmissions(json.encodeToString(next))
     }
 
     suspend fun unconfirmed(id: String) = checking(id, receiptsAvailable = false)
 
-    suspend fun remove(id: String) = mutex.withLock {
-        val old = decode(preferences.chatSubmissions.first())
-        val next = old.filterNot { it.id == id }
-        if (next != old) preferences.setChatSubmissions(json.encodeToString(next))
+    suspend fun remove(id: String) = updateTickets { tickets ->
+        tickets.filterNot { it.id == id }
     }
 
     suspend fun clearSavedDraft(ticket: ChatSubmission) {
         if (ticket.widgetId == null && !ticket.draftEdited) preferences.clearDraftMessageIfMatches(ticket.draftKey, ticket.text)
     }
 
-    suspend fun draftEdited(id: String, text: String, file: AttachedFile?) = mutex.withLock {
-        val old = decode(preferences.chatSubmissions.first())
-        val next = old.map {
+    suspend fun draftEdited(id: String, text: String, file: AttachedFile?) = updateTickets { tickets ->
+        tickets.map {
             if (it.id == id && it.widgetId == null && !it.draftEdited && (it.phase == "complete" || it.text != text || it.file != file)) it.copy(draftEdited = true) else it
         }
-        if (next != old) preferences.setChatSubmissions(json.encodeToString(next))
     }
 
     suspend fun savedDraft(key: String) = preferences.getDraftMessage(key)

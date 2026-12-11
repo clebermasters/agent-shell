@@ -92,6 +92,18 @@ class ChatSubmissionRecoveryTest {
         assertEquals("request-2",store.records.first().single().id)
     }
 
+    @Test fun concurrentReservationsSeedOnlyTheWinningDraft() = withStore { preferences, store ->
+        val secondStore = ChatSubmissionStore(preferences)
+        val other = ticket.copy(id = "second", text = "second draft")
+        val results = coroutineScope {
+            listOf(async { store.begin(ticket) }, async { secondStore.begin(other) }).awaitAll()
+        }
+        assertEquals(1, results.count { it })
+        val winner = store.records.first().single()
+        assertEquals(if (results.first()) ticket else other, winner)
+        assertEquals(winner.text, preferences.getDraftMessage(ticket.draftKey))
+    }
+
     @Test fun successfulDeliveryOnlyClearsTheMatchingSavedDraft()=withStore { preferences,store ->
         preferences.setDraftMessage(ticket.draftKey,ticket.text)
         store.clearSavedDraft(ticket);assertNull(preferences.getDraftMessage(ticket.draftKey))

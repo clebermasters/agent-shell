@@ -1,11 +1,13 @@
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tracing::{error, info};
 
 use super::types::{send_message, BroadcastMessage, WsState};
@@ -373,6 +375,44 @@ pub(crate) async fn handle_ping(tx: &mpsc::Sender<BroadcastMessage>) -> anyhow::
     send_message(tx, ServerMessage::Pong).await
 }
 
+// Each Notify holds at most one pending refresh, including requests that arrive
+// during collection. A detailed stats request also satisfies a basic one.
+#[derive(Default)]
+pub(super) struct SystemRefreshes {
+    stats: Notify,
+    include_containers: AtomicBool,
+    pub(super) claude_usage: Notify,
+    pub(super) codex_usage: Notify,
+}
+
+impl SystemRefreshes {
+    pub(super) fn request_stats(&self, include_containers: bool) {
+        if include_containers {
+            self.include_containers.store(true, Ordering::Release);
+        }
+        self.stats.notify_one();
+    }
+
+    pub(super) async fn run(self: Arc<Self>, tx: mpsc::Sender<BroadcastMessage>) {
+        loop {
+            let result = tokio::select! {
+                _ = self.stats.notified() => {
+                    let include_containers = self.include_containers.swap(false, Ordering::AcqRel);
+                    handle_get_stats(&tx, include_containers).await
+                }
+                _ = self.claude_usage.notified() => handle_get_claude_usage(&tx).await,
+                _ = self.codex_usage.notified() => handle_get_codex_usage(&tx).await,
+            };
+            if let Err(error) = result {
+                if tx.is_closed() {
+                    return;
+                }
+                error!("System refresh failed: {error}");
+            }
+        }
+    }
+}
+
 pub(crate) async fn handle_get_stats(
     tx: &mpsc::Sender<BroadcastMessage>,
     include_containers: bool,
@@ -447,35 +487,32 @@ fn get_codex_usage_cache() -> &'static tokio::sync::Mutex<Option<String>> {
     CACHED_CODEX_USAGE.get_or_init(|| tokio::sync::Mutex::new(None))
 }
 
+async fn send_cached_usage(
+    tx: &mpsc::Sender<BroadcastMessage>,
+    cache: &tokio::sync::Mutex<Option<String>>,
+) -> anyhow::Result<bool> {
+    let cached = cache.lock().await.clone();
+    if let Some(json) = cached {
+        tx.send(BroadcastMessage::Text(Arc::new(json))).await?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub(crate) async fn handle_get_claude_usage(
     tx: &mpsc::Sender<BroadcastMessage>,
 ) -> anyhow::Result<()> {
-    let send_cached = |tx: &mpsc::Sender<BroadcastMessage>| {
-        let cache = get_claude_usage_cache().try_lock().ok();
-        if let Some(ref guard) = cache {
-            if let Some(ref json) = **guard {
-                let _ = tx.send(BroadcastMessage::Text(std::sync::Arc::new(json.clone())));
-                return true;
-            }
-        }
-        false
-    };
-
-    let usage_error = |tx: &mpsc::Sender<BroadcastMessage>, reason: String| {
-        let msg = ServerMessage::ClaudeUsage {
-            five_hour: None,
-            seven_day: None,
-            seven_day_sonnet: None,
-            error: Some(reason),
-        };
-        let json = serde_json::to_string(&msg).unwrap_or_default();
-        let _ = tx.send(BroadcastMessage::Text(std::sync::Arc::new(json)));
+    let usage_error = |reason: String| ServerMessage::ClaudeUsage {
+        five_hour: None,
+        seven_day: None,
+        seven_day_sonnet: None,
+        error: Some(reason),
     };
 
     let home = match dirs::home_dir() {
         Some(h) => h,
         None => {
-            usage_error(tx, "no home directory".into());
+            send_message(tx, usage_error("no home directory".into())).await?;
             return Ok(());
         }
     };
@@ -484,7 +521,7 @@ pub(crate) async fn handle_get_claude_usage(
     let creds_data = match tokio::fs::read_to_string(&creds_path).await {
         Ok(d) => d,
         Err(_) => {
-            usage_error(tx, "not logged in".into());
+            send_message(tx, usage_error("not logged in".into())).await?;
             return Ok(());
         }
     };
@@ -492,7 +529,7 @@ pub(crate) async fn handle_get_claude_usage(
     let creds: serde_json::Value = match serde_json::from_str(&creds_data) {
         Ok(v) => v,
         Err(_) => {
-            usage_error(tx, "invalid credentials".into());
+            send_message(tx, usage_error("invalid credentials".into())).await?;
             return Ok(());
         }
     };
@@ -500,7 +537,7 @@ pub(crate) async fn handle_get_claude_usage(
     let token = match creds["claudeAiOauth"]["accessToken"].as_str() {
         Some(t) => t.to_string(),
         None => {
-            usage_error(tx, "no OAuth token".into());
+            send_message(tx, usage_error("no OAuth token".into())).await?;
             return Ok(());
         }
     };
@@ -519,8 +556,8 @@ pub(crate) async fn handle_get_claude_usage(
         Err(e) => {
             error!("Claude usage API request failed: {}", e);
             // Serve cached data if available, otherwise error
-            if !send_cached(tx) {
-                usage_error(tx, "API unreachable".into());
+            if !send_cached_usage(tx, get_claude_usage_cache()).await? {
+                send_message(tx, usage_error("API unreachable".into())).await?;
             }
             return Ok(());
         }
@@ -530,12 +567,12 @@ pub(crate) async fn handle_get_claude_usage(
         let status = resp.status().as_u16();
         if status == 429 {
             // Rate limited — serve cached data silently
-            if send_cached(tx) {
+            if send_cached_usage(tx, get_claude_usage_cache()).await? {
                 return Ok(());
             }
         }
         error!("Claude usage API returned {}", status);
-        usage_error(tx, format!("API error {}", status));
+        send_message(tx, usage_error(format!("API error {}", status))).await?;
         return Ok(());
     }
 
@@ -543,7 +580,7 @@ pub(crate) async fn handle_get_claude_usage(
         Ok(v) => v,
         Err(e) => {
             error!("Failed to parse Claude usage response: {}", e);
-            usage_error(tx, "bad response".into());
+            send_message(tx, usage_error("bad response".into())).await?;
             return Ok(());
         }
     };
@@ -576,36 +613,21 @@ pub(crate) async fn handle_get_claude_usage(
 pub(crate) async fn handle_get_codex_usage(
     tx: &mpsc::Sender<BroadcastMessage>,
 ) -> anyhow::Result<()> {
-    let send_cached = |tx: &mpsc::Sender<BroadcastMessage>| {
-        let cache = get_codex_usage_cache().try_lock().ok();
-        if let Some(ref guard) = cache {
-            if let Some(ref json) = **guard {
-                let _ = tx.send(BroadcastMessage::Text(std::sync::Arc::new(json.clone())));
-                return true;
-            }
-        }
-        false
-    };
-
-    let usage_error = |tx: &mpsc::Sender<BroadcastMessage>, reason: String| {
-        let msg = ServerMessage::CodexUsage {
-            primary: None,
-            secondary: None,
-            plan_type: None,
-            limit_id: None,
-            limit_name: None,
-            error: Some(reason),
-        };
-        let json = serde_json::to_string(&msg).unwrap_or_default();
-        let _ = tx.send(BroadcastMessage::Text(std::sync::Arc::new(json)));
+    let usage_error = |reason: String| ServerMessage::CodexUsage {
+        primary: None,
+        secondary: None,
+        plan_type: None,
+        limit_id: None,
+        limit_name: None,
+        error: Some(reason),
     };
 
     let usage = match fetch_codex_usage().await {
         Ok(usage) => usage,
         Err(err) => {
             error!("Codex usage request failed: {}", err);
-            if !send_cached(tx) {
-                usage_error(tx, normalize_codex_error(&err.to_string()));
+            if !send_cached_usage(tx, get_codex_usage_cache()).await? {
+                send_message(tx, usage_error(normalize_codex_error(&err.to_string()))).await?;
             }
             return Ok(());
         }
@@ -1092,6 +1114,17 @@ mod tests {
         mpsc::Receiver<BroadcastMessage>,
     ) {
         mpsc::channel(256)
+    }
+
+    #[tokio::test]
+    async fn cached_usage_is_delivered_to_the_client() {
+        let (tx, mut rx) = make_tx();
+        let cache = tokio::sync::Mutex::new(None);
+        assert!(!send_cached_usage(&tx, &cache).await.unwrap());
+        let usage = r#"{"type":"codex-usage","primary":null}"#;
+        *cache.lock().await = Some(usage.to_owned());
+        assert!(send_cached_usage(&tx, &cache).await.unwrap());
+        assert!(matches!(rx.try_recv(), Ok(BroadcastMessage::Text(json)) if json.as_str() == usage));
     }
 
     #[tokio::test]

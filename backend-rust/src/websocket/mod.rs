@@ -139,6 +139,11 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
         sender_disconnect.cancel();
     });
 
+    // Monitoring reads can involve subprocesses, external APIs or a CPU sampling interval.
+    // Keep them off the ordered path for terminal input and navigation.
+    let refreshes = Arc::new(system_cmds::SystemRefreshes::default());
+    let refresh_worker = tokio::spawn(refreshes.clone().run(tx.clone()));
+
     // Handle incoming messages
     let shutdown_token = state.shutdown_token.clone();
     loop {
@@ -152,7 +157,7 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
                                 debug!("Parsed message type: {}", msg_type);
                                 let t = std::time::Instant::now();
                                 let result = tokio::select! {
-                                    result = handle_message(ws_msg, &mut ws_state, state.clone()) => result,
+                                    result = handle_message(ws_msg, &mut ws_state, state.clone(), &refreshes) => result,
                                     _ = disconnect.cancelled() => break,
                                     _ = shutdown_token.cancelled() => break,
                                 };
@@ -206,6 +211,8 @@ async fn handle_socket(socket: WebSocket, state: Arc<AppState>) {
     // A reader disconnect must also release its sender and bounded queue. In
     // particular, do not leave a socket write hanging after its reader exits.
     disconnect.cancel();
+    refresh_worker.abort();
+    let _ = refresh_worker.await;
     sender_task.abort();
     let _ = sender_task.await;
 
@@ -246,6 +253,7 @@ async fn handle_message(
     msg: WebSocketMessage,
     state: &mut WsState,
     app_state: Arc<AppState>,
+    refreshes: &system_cmds::SystemRefreshes,
 ) -> anyhow::Result<()> {
     match msg {
         WebSocketMessage::ListSessions => {
@@ -409,7 +417,7 @@ async fn handle_message(
 
         // System stats
         WebSocketMessage::GetStats { include_containers } => {
-            system_cmds::handle_get_stats(&state.message_tx, include_containers).await?;
+            refreshes.request_stats(include_containers);
         }
 
         WebSocketMessage::ContainerAction {
@@ -422,11 +430,11 @@ async fn handle_message(
         }
 
         WebSocketMessage::GetClaudeUsage => {
-            system_cmds::handle_get_claude_usage(&state.message_tx).await?;
+            refreshes.claude_usage.notify_one();
         }
 
         WebSocketMessage::GetCodexUsage => {
-            system_cmds::handle_get_codex_usage(&state.message_tx).await?;
+            refreshes.codex_usage.notify_one();
         }
 
         // Cron management — delegated to cron_cmds

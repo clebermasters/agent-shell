@@ -687,9 +687,25 @@ impl InputClient {
                 String::from_utf8_lossy(&output.stderr).trim()
             );
         }
-        // -p uses bracketed paste only when the application requested it; -r preserves newlines.
+        // Read the target pane's mode in the same tmux command queue as the paste.
+        // Older tmux versions expand an unknown format to an empty string.
         let output = self
-            .output(&["paste-buffer", "-p", "-r", "-d", "-b", buffer, "-t", pane])
+            .output(&[
+                "display-message",
+                "-p",
+                "-t",
+                pane,
+                "#{bracket_paste_flag}",
+                ";",
+                "paste-buffer",
+                "-p",
+                "-r",
+                "-d",
+                "-b",
+                buffer,
+                "-t",
+                pane,
+            ])
             .await?;
         if !output.status.success() {
             bail!(
@@ -697,8 +713,13 @@ impl InputClient {
                 String::from_utf8_lossy(&output.stderr).trim()
             );
         }
-        // Leave room for receivers without bracketed-paste support to finish their paste window.
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        // Codex can submit after the explicit end-of-paste marker. With plain
+        // input it needs time to distinguish Enter from a pasted newline.
+        let framed_codex_paste =
+            binding.is_some_and(|(_, b)| b.pane.tool == "codex") && output.stdout == b"1\n";
+        if !framed_codex_paste {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
         if let Some((store, binding)) = binding {
             store.validate(binding).await?;
         }

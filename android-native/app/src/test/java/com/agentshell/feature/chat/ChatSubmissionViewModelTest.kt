@@ -75,6 +75,8 @@ class ChatSubmissionViewModelTest {
         hosts=HostRepository(dao,preferences);socket=WebSocketService(client)
         submissions=ChatSubmissionStore(preferences)
         database=Room.inMemoryDatabaseBuilder(app,AppDatabase::class.java).build()
+        // Finish the first Room open before teardown can close a lazily opened database.
+        withContext(Dispatchers.IO) { database.openHelper.writableDatabase }
         attachments=OfflineAttachmentStore(app,client)
         cache=OfflineCacheRepository(database,hosts,socket,client,attachments)
         activities=ChatActivityRepository(app,preferences,hosts,socket,client)
@@ -307,6 +309,44 @@ class ChatSubmissionViewModelTest {
         receipt();await { !restored.uiState.value.isSending }
         assertEquals("",restored.uiState.value.draftMessage)
         assertEquals("",preferences.getDraftMessage(ticket.draftKey))
+    }
+
+    @Test fun successfulReceiptWhileChatIsPausedClearsOnlyTheDeliveredDraft()=runBlocking<Unit> {
+        preferences.setDraftMessage(ticket.draftKey, ticket.text)
+        submissions.begin(ticket)
+        val model = model()
+        await { model.uiState.value.isSending }
+        withContext(main) { model.setScreenActive(false) }
+        receipt()
+        await { !model.uiState.value.isSending }
+        assertEquals("", model.uiState.value.draftMessage)
+        await { preferences.getDraftMessage(ticket.draftKey) == null }
+        withContext(main) { model.setScreenActive(true) }
+        assertEquals("", model.uiState.value.draftMessage)
+    }
+
+    @Test fun delayedReceiptWhilePausedPreservesANewerDraft()=runBlocking<Unit> {
+        submissions.begin(ticket)
+        val model = model()
+        await { model.uiState.value.isSending }
+        withContext(main) {
+            model.updateDraft("Next question")
+            model.setScreenActive(false)
+        }
+        receipt()
+        await { !model.uiState.value.isSending }
+        assertEquals("Next question", model.uiState.value.draftMessage)
+        await { preferences.getDraftMessage(ticket.draftKey) == "Next question" }
+    }
+
+    @Test fun disposingTheOldScreenKeepsTheReplacementChatActive()=runBlocking<Unit> {
+        val model = model(draft = "")
+        withContext(main) {
+            model.setScreenActive(true, Any())
+            model.setScreenActive(false)
+        }
+        submissions.begin(ticket)
+        await { model.uiState.value.draftMessage == ticket.text }
     }
 
     @Test fun anotherViewCannotConsumeTheReceiptWhileTheVisibleChatRestoresItsCache()=runBlocking<Unit> {

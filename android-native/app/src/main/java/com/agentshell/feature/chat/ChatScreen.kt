@@ -234,12 +234,14 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, chatKey) {
-        viewModel.setScreenActive(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    DisposableEffect(viewModel, lifecycleOwner, chatKey) {
+        // Navigation and split transitions can briefly compose two screens backed by the same model.
+        val owner = Any()
+        viewModel.setScreenActive(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED), owner)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 screenActive = true
-                viewModel.setScreenActive(true)
+                viewModel.setScreenActive(true, owner)
                 if (!hasSkippedInitialResume) {
                     hasSkippedInitialResume = true
                 } else {
@@ -247,12 +249,12 @@ fun ChatScreen(
                 }
             } else if (event == Lifecycle.Event.ON_PAUSE) {
                 screenActive = false
-                viewModel.setScreenActive(false)
+                viewModel.setScreenActive(false, owner)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            viewModel.setScreenActive(false)
+            viewModel.setScreenActive(false, owner)
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }

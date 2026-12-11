@@ -204,6 +204,7 @@ class ChatViewModel @Inject constructor(
     private var agentActivityJob: Job? = null
     private var visitUnreadCursor: ChatCursor? = null
     private val readOwner = UUID.randomUUID().toString()
+    private val resumedScreens = mutableSetOf<Any>()
     private var screenActive = false
     private var followingLive = false
     private val transcriptionReceipt = TranscriptionReceipt()
@@ -408,16 +409,19 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun setScreenActive(active: Boolean) {
-        if (screenActive && !active) {
+    fun setScreenActive(active: Boolean, owner: Any = this) {
+        if (active) resumedScreens.add(owner) else resumedScreens.remove(owner)
+        val resumed = resumedScreens.isNotEmpty()
+        if (screenActive == resumed) return
+        if (!resumed) {
             visitUnreadCursor = null
             _uiState.update { it.copy(firstUnreadMessageId = null) }
         }
-        screenActive = active
-        submissionScreenActive.value = active
-        chatActivityRepository.setChatOpen(readOwner, readTarget, active)
-        chatActivityRepository.setViewing(readOwner, readTarget, active && followingLive)
-        if (active) {
+        screenActive = resumed
+        submissionScreenActive.value = resumed
+        chatActivityRepository.setChatOpen(readOwner, readTarget, resumed)
+        chatActivityRepository.setViewing(readOwner, readTarget, resumed && followingLive)
+        if (resumed) {
             updateUnreadBoundary()
             if (connectionRecovery.pending && webSocketService.isConnected) {
                 resubscribeActiveChat("screen resumed after reconnect")
@@ -592,6 +596,8 @@ class ChatViewModel @Inject constructor(
                 val ticket = records.firstOrNull { it.serverUrl == readHostServerUrl && it.sessionName == state.sessionName &&
                     it.windowIndex == state.windowIndex && !state.isAcp &&
                     (state.bindingState?.binding?.id == null || state.bindingState.binding.id == it.bindingId) }
+                val newlyConfirmed = ticket != null && (pendingSend?.id == ticket.id ||
+                    activeSubmission?.let { it.id == ticket.id && it.unresolved } == true)
                 pendingSend = ticket?.takeIf { it.waiting }
                 activeSubmission = ticket
                 _uiState.update { it.copy(isSending = ticket?.waiting == true, submissionNotice = ticket?.notice) }
@@ -607,7 +613,9 @@ class ChatViewModel @Inject constructor(
                         else current
                     }
                 }
-                if (ticket?.phase != "complete" || !active || restoringCache || restoringDraft.value || state.bindingState?.binding?.id == null || ticket.id in settledSubmissions) return@collect
+                // An acknowledged draft belongs to the conversation even while its screen is paused.
+                if (ticket?.phase != "complete" || restoringCache || restoringDraft.value || state.bindingState?.binding?.id == null || ticket.id in settledSubmissions) return@collect
+                if (!active && ticket.success != true) return@collect
                 val same = ticket.bindingId == state.bindingState.binding.id
                 val success = ticket.success == true
                 if (same) {
@@ -642,7 +650,8 @@ class ChatViewModel @Inject constructor(
                 // bounded durable receipt so each view can settle its own draft.
                 settledSubmissions.add(ticket.id)
                 if (settledSubmissions.size > 64) settledSubmissions.remove(settledSubmissions.first())
-                if (same && success && readHostServerUrl == ticket.serverUrl && _uiState.value.bindingState?.binding?.id == ticket.bindingId) refreshActiveChat("message delivery confirmed")
+                // Opening the conversation already requests history. An old saved receipt needs only draft cleanup.
+                if (newlyConfirmed && screenActive && same && success && readHostServerUrl == ticket.serverUrl && _uiState.value.bindingState?.binding?.id == ticket.bindingId) refreshActiveChat("message delivery confirmed")
             }
         }
     }
